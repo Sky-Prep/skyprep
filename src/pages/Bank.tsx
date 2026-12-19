@@ -106,6 +106,7 @@ export function Bank() {
   const [rewritingId, setRewritingId] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiSubjectId, setAiSubjectId] = useState(activeSubjects[0]?.id ?? '');
+  const aiSubjectName = activeSubjects.find((subject) => subject.id === aiSubjectId)?.name;
   const [aiTopic, setAiTopic] = useState('');
   const [aiCount, setAiCount] = useState(20);
   const [aiDifficulty, setAiDifficulty] = useState<Difficulty | 'mixed'>('mixed');
@@ -264,12 +265,14 @@ export function Bank() {
           boardContext: boardContextForSubject(subject.name),
         }));
       setAiSources(webResult?.sources ?? []);
-      setAiNote(
-        webResult?.fallback ||
-          (webResult?.sources.length
-            ? `Based on public board-review sources for ${subject.name}. Check the links below.`
-            : '')
-      );
+      const notes = [
+        webResult?.fallback,
+        generated.length < aiCount
+          ? `Wrote ${generated.length} of ${aiCount} questions. Add a topic or try again for the rest.`
+          : '',
+        webResult?.sources.length ? `Based on public board-review sources for ${subject.name}. Check the links below.` : '',
+      ].filter((note): note is string => Boolean(note));
+      setAiNote(notes.join(' '));
       const now = new Date().toISOString();
       const questions: Question[] = generated.map((question) => ({
         id: uid('q'),
@@ -871,8 +874,8 @@ export function Bank() {
           aiPreview.length
             ? 'Check each stem, answer, and explanation. Uncheck anything you do not want, then add the rest to your bank.'
             : aiMode === 'search'
-              ? 'SkyPrep searches public BLEPP/board-review sources and previous-exam discussions, then writes fresh board-style items from the patterns it finds.'
-              : 'Choose a subject and topic. The AI writes fresh board-style items with explanations for you to review before adding.'
+              ? `SkyPrep searches public review sources for ${aiSubjectName ?? 'the selected subject'} and previous-exam discussions, then writes fresh ${aiSubjectName ?? 'board'}-style items from the patterns it finds.`
+              : `Choose a subject and topic. The AI writes fresh ${aiSubjectName ?? 'board'}-style items with explanations for you to review before adding.`
         }
         wide
         footer={

@@ -254,7 +254,9 @@ export function customCoverageContext(subjectName: string): string {
   const entries = loadCustomCoverage().filter((entry) => {
     const subject = normalize(entry.subject);
     const course = normalize(entry.course);
-    return !subject || subject === target || course === target || target.includes(course) || course.includes(target);
+    if (subject && subject === target) return true;
+    if (!course) return false;
+    return course === target || target.includes(course) || course.includes(target);
   });
   if (!entries.length) return '';
   return entries

@@ -141,6 +141,9 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam, CHRA cert
 - Online search and item-writing prompts now derive the exam family from the selected subject. English, Math, Science, General Education, and Professional Education use LET/CSE wording instead of the old hard-coded psychology/BLEPP wording.
 - Public-reference fallback searches `subject + review material`, not psychology, and labels results as public references.
 - Question generation now writes 5 items per proxy call so a 50-item request stays under the edge worker budget. Non-web proxy calls cap at 115s, skip model discovery for JSON item calls, and treat `WORKER_RESOURCE_LIMIT` / compute-limit errors as a graceful fallback instead of surfacing the raw 546 error.
+- Every item-writing prompt now names the selected subject and says not to substitute another exam subject. Research prompts also ignore sources outside that subject. This prevents English requests from drifting into psychology.
+- Custom TOS entries with a blank subject no longer apply to every subject; they must match the course or subject.
+- Large batches show the already-written stems to the model, scale attempts with the requested count, and the Bank reports when it wrote fewer items than requested instead of silently returning a short set. Cache `skyprep-shell-v113`.
 
 ### v1.16.13 video review transcription (2026-12-18)
 - Release build `20261218p` is v1.16.13, Android versionCode 42. The APK, web zip, and both Windows zips are published under tag `v1.16.13`.

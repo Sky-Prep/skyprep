@@ -5,6 +5,7 @@ const proxy = vi.hoisted(() => ({
   sources: [] as Array<{ title?: string; uri: string }>,
   fallback: '' as string,
   researchError: '' as string,
+  generation: 0,
 }));
 
 vi.mock('./supabase', () => ({
@@ -28,18 +29,22 @@ vi.mock('./supabase', () => ({
             error: null,
           };
         }
+        const want = Math.max(1, Number(prompt.match(/Write (\d+) (?:fresh|NEW)/i)?.[1] ?? 1));
         return {
           data: {
-            text: JSON.stringify([
-              {
-                type: 'mcq',
-                stem: 'Which theory explains behavior through reinforcement?',
-                choices: ['Behaviorism', 'Psychoanalysis', 'Humanism', 'Gestalt'],
-                answer: 0,
-                explanation: 'Behaviorism explains behavior through reinforcement and punishment.',
-                difficulty: 'easy',
-              },
-            ]),
+            text: JSON.stringify(
+              Array.from({ length: want }, () => {
+                proxy.generation += 1;
+                return {
+                  type: 'mcq',
+                  stem: `Which concept is tested in generated item ${proxy.generation}?`,
+                  choices: ['Alpha', 'Beta', 'Gamma', 'Delta'],
+                  answer: 0,
+                  explanation: 'This explanation is long enough to pass the question parser checks.',
+                  difficulty: 'easy',
+                };
+              })
+            ),
             sources: [],
           },
           error: null,
@@ -57,6 +62,7 @@ beforeEach(() => {
   proxy.sources = [];
   proxy.fallback = '';
   proxy.researchError = '';
+  proxy.generation = 0;
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
 });
 
@@ -128,7 +134,27 @@ describe('SkyPrep web search', () => {
       expect(prompt).not.toMatch(/psycholog/i);
     }
     expect(prompts[0]).toContain('licensure exam for teachers');
+    expect(prompts[0]).toContain('Research only this subject');
+    for (const prompt of prompts.slice(1)) {
+      expect(prompt).toContain('Write only about this subject');
+    }
     expect(result.questions).toHaveLength(1);
+  });
+
+  it('writes all 50 requested search questions in batches', async () => {
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'skyprep', apiKey: '', model: 'gemini-3.8-flash' },
+      subject: 'English',
+      maxQuestions: 50,
+    });
+
+    expect(result.questions).toHaveLength(50);
+    expect(new Set(result.questions.map((question) => question.stem)).size).toBe(50);
+    expect(proxy.calls).toHaveLength(11);
+    for (const prompt of proxy.calls.slice(1).map((call) => call.messages?.[0]?.content ?? '')) {
+      expect(prompt).toContain('English');
+      expect(prompt).toContain('Write only about this subject');
+    }
   });
 
   it('falls back to fresh questions when the search worker hits its compute limit', async () => {

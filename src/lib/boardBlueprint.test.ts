@@ -55,6 +55,23 @@ describe('board blueprints', () => {
     expect(context).toContain('https://drive.google.com/example');
   });
 
+  it('does not leak a blank-subject custom TOS into another subject', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    });
+    addCustomCoverage({
+      course: 'Psychology',
+      subject: '',
+      exam: 'BLEPP TOS',
+      link: '',
+      notes: 'Psychological Assessment is 30% of the exam.',
+    });
+    expect(boardContextForSubject('English')).not.toContain('Psychological Assessment');
+  });
+
   it('reads the common YouTube URL forms', () => {
     expect(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
     expect(youtubeVideoId('https://youtu.be/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');

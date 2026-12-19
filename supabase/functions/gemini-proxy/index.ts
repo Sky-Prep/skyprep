@@ -377,7 +377,7 @@ async function callGemini(
     busy
       ? 'Gemini is busy right now. Tap Review video again in a moment.'
       : quotaHit
-        ? 'Online search is out of quota. SkyPrep will use public psychology references instead.'
+        ? 'Online search is out of quota. SkyPrep will use public references instead.'
         : lastError
   ) as Error & { attempts?: string[] };
   error.attempts = attempts;

@@ -1569,14 +1569,20 @@ export async function generateQuestionsForSubjectWithAi({
   const target = Math.max(1, Math.min(50, Math.trunc(maxQuestions)));
   // Keep each proxy call small. Large batches can exceed the edge worker's compute budget.
   const batchSize = Math.min(5, target);
+  const maxAttempts = Math.max(14, Math.ceil(target / batchSize) + 8);
   const all: GeneratedQuestion[] = [];
   const seen = new Set<string>();
   let attempts = 0;
 
-  while (all.length < target && attempts < 14) {
+  while (all.length < target && attempts < maxAttempts) {
     attempts += 1;
     const want = Math.min(batchSize, target - all.length);
+    const already = all
+      .slice(-30)
+      .map((question) => `- ${question.stem}`)
+      .join('\n');
     const prompt = `You are an expert item writer for the ${examLabel(subject)}.
+The selected subject is "${subject}". Write only about this subject. Do not substitute a different exam subject or field.
 Write ${want} fresh, exam-quality questions about ${subject}${topic ? `, focused on ${topic}` : ''}.
 ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
 
@@ -1589,7 +1595,7 @@ Rules:
 - Vary the position of the correct answer. Do not always put it first.
 - Every explanation must say why the answer is right and why the strongest distractor is wrong.
 - Do not repeat a concept already covered in this set.
-
+${already ? `\nAlready covered — do not repeat these stems or concepts:\n${already}\n` : ''}
 Return a JSON array only. Each item must look like:
 {"type":"mcq","stem":"...","choices":["...","...","...","..."],"answer":0,"explanation":"...","difficulty":"easy|medium|hard"}
 For true/false use:
@@ -1818,6 +1824,7 @@ async function generateWebQuestionsViaResearch({
         {
           role: 'user',
           content: `You are a Philippine board-exam researcher.
+The selected subject is "${subject}". Research only this subject. Ignore any source that is not about ${subject}; do not drift into another subject.
 Use Google Search to find publicly available previous questions, review materials, exam recalls,
 and official coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
 Focus on the ${examLabel(subject)}.
@@ -1904,6 +1911,7 @@ export async function generateQuestionsFromWebWithAi({
   }
   // Search-grounded batches are slower than plain generation; smaller batches keep each proxy call under its timeout.
   const batchSize = Math.min(4, target);
+  const maxAttempts = Math.max(14, Math.ceil(target / batchSize) + 8);
   const all: GeneratedQuestion[] = [];
   const sources: WebSource[] = [];
   const seen = new Set<string>();
@@ -1921,12 +1929,18 @@ export async function generateQuestionsFromWebWithAi({
     }
   };
 
-  while (all.length < target && attempts < 14) {
+  while (all.length < target && attempts < maxAttempts) {
     attempts += 1;
     const want = Math.min(batchSize, target - all.length);
+    const already = all
+      .slice(-30)
+      .map((question) => `- ${question.stem}`)
+      .join('\n');
     const prompt = `You are a Philippine board-exam researcher and expert item writer for the ${examLabel(subject)}.
+The selected subject is "${subject}". Write only about this subject. Do not substitute a different exam subject or field.
 Use Google Search to find publicly available previous questions, review materials, exam recalls,
 and official coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
+Ignore search results that are not about ${subject}.
 Study the recurring question patterns, high-yield facts, and the way previous board items were phrased.
 Then write ${want} NEW, exam-quality board-style questions inspired by those patterns.
 ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
@@ -1940,7 +1954,7 @@ Rules:
 - Vary the position of the correct answer.
 - Every explanation must say why the answer is right and why the strongest distractor is wrong.
 - Do not repeat a concept already covered in this set.
-
+${already ? `\nAlready covered — do not repeat these stems or concepts:\n${already}\n` : ''}
 Return a JSON array only. Each item must look like:
 {"type":"mcq","stem":"...","choices":["...","...","...","..."],"answer":0,"explanation":"...","difficulty":"easy|medium|hard"}
 For true/false use:
@@ -2177,7 +2191,8 @@ ${boardContext ? `\nBoard coverage to prioritize:\n${boardContext}\n` : ''}
 At least one third of the questions should be application or scenario questions: set "type": "application" and
 ask the student to use the lesson in a new situation, not just recall a definition.`;
 
-      const prompt = `You are an expert item writer and content analyst for a Psychology board exam and CHRA certification.
+      const prompt = `You are an expert item writer and content analyst for the ${examLabel(subject)}.
+The selected subject is "${subject}". Write only about this subject. Do not substitute a different exam subject or field.
 Use ONLY the reading material below. Do not invent facts that are not supported by it.
 
 STEP 1 — EXTRACT AND ANALYZE

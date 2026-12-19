@@ -79,6 +79,52 @@ describe('AI provider', () => {
     expect(questions[0].tags).toContain('gemini');
   });
 
+  it('uses the selected subject for source-based generation', async () => {
+    const payload = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify([
+                  {
+                    type: 'mcq',
+                    stem: 'Which sentence uses the past perfect tense correctly?',
+                    choices: [
+                      'She had finished the report before the meeting.',
+                      'She has finished the report before the meeting.',
+                      'She finished the report before the meeting.',
+                      'She finishes the report before the meeting.',
+                    ],
+                    answer: 0,
+                    explanation: 'The past perfect uses had plus the past participle for an action completed before another past action.',
+                  },
+                ]),
+              },
+            ],
+          },
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => payload }));
+
+    await generateQuestionsWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      text: 'English grammar material about verb tenses and sentence structure. '.repeat(10),
+      title: 'English Review',
+      subject: 'English',
+      maxQuestions: 1,
+    });
+
+    const request = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)) as {
+      contents: { parts: { text: string }[] }[];
+    };
+    const prompt = request.contents[0].parts[0].text;
+    expect(prompt).toContain('Philippine licensure exam for teachers');
+    expect(prompt).toContain('The selected subject is "English"');
+    expect(prompt).not.toContain('Psychology board exam');
+  });
+
   it('accepts object options, string answer indexes, and reason explanations', async () => {
     const payload = {
       candidates: [
