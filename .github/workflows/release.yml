@@ -45,12 +45,18 @@ jobs:
           body: |
             SkyPrep v${{ steps.release.outputs.version }} was prepared by an AI agent (OpenHands) on behalf of the project owner.
 
-            - SkyChat calls now wait for Cloudflare TURN credentials before creating the peer connection, so a cold start cannot fall back to STUN-only.
-            - Direct calls ring for 45 seconds instead of being cancelled after 20 seconds.
-            - The TURN Worker accepts Capacitor origins (`https://localhost`, `http://localhost`, `capacitor://localhost`), so Android calls can fetch relay credentials.
-            - The APK is rebuilt from the current web bundle with Android versionCode 41 and the correct Google sign-in origin baked in.
-            - The Windows x64 and x86 desktop builds are packaged as v1.16.12 and include the same SkyChat call fixes.
-            - The full SkyPrep study library, reviewer, timed exam, flashcards, devotionals, Bible reader, assistant, and SkyChat are included.
+            - AI question generation now stays on the selected subject instead of drifting into psychology.
+            - Online research ignores sources outside the selected subject.
+            - Blank-subject custom TOS entries no longer apply to every subject.
+            - 50-item batches scale their attempts, avoid duplicate stems, and report partial results instead of silently returning fewer questions.
+            - Assistant and devotional prompts are no longer hard-coded to psychology.
+            - Video transcription remains intact, with the SkyPrep caption proxy and Gemini video fallback.
+
+            Build: `${{ steps.release.outputs.build }}`
+            Android: versionCode 43, versionName ${{ steps.release.outputs.version }}
+            Cache: `skyprep-shell-v115`
+
+            Desktop zips remain on the v1.16.13 release.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
