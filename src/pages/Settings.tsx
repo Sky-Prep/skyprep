@@ -1257,8 +1257,9 @@ export function Settings() {
           <div>
             <div className="small strong mb-2">Scripture</div>
             <p className="tiny muted" style={{ lineHeight: 1.6 }}>
-              Verse quotations are from the King James Version (public domain). Reflections are written for this
-              app.
+              English verse quotations are from the King James Version (public domain). Cebuano quotations are from
+              the Revised Cebuano Popular Version (RCPV), © 1999 Philippine Bible Society, for personal study.
+              Reflections are written for this app.
             </p>
           </div>
         </div>

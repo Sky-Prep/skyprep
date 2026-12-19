@@ -167,7 +167,7 @@ export function Daily() {
               </div>
               {cebuano && (
                 <div className="verse-language cebuano">
-                  <div className="verse-ref"><BookOpen size={13} /> Cebuano · Ang Biblia</div>
+                  <div className="verse-ref"><BookOpen size={13} /> Cebuano · RCPV</div>
                   <blockquote className="verse-text">“{cebuano}”</blockquote>
                 </div>
               )}

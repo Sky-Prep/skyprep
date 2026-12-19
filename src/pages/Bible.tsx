@@ -26,16 +26,20 @@ type Translation = 'kjv' | 'ceb';
 interface BibleBook {
   name: string;
   chapters: string[][];
+  /** Optional labels for editions that merge verses (for example "2-11"). */
+  verseLabels?: (string[] | null)[];
 }
 
 interface BibleData {
   translation: string;
+  copyright?: string;
+  source?: string;
   books: BibleBook[];
 }
 
 const TRANSLATIONS: { value: Translation; label: string; note: string }[] = [
   { value: 'kjv', label: 'KJV', note: 'King James Version' },
-  { value: 'ceb', label: 'Cebuano', note: 'Ang Biblia' },
+  { value: 'ceb', label: 'Cebuano', note: 'RCPV' },
 ];
 
 const HIGHLIGHTS: { value: BibleHighlight; label: string }[] = [
@@ -60,6 +64,32 @@ const cache = new Map<Translation, BibleData>();
 
 function normalizeBibleRef(ref: string): string {
   return ref.replace(/^Psalm\b/i, 'Psalms').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function verseRange(label: string): { start: number; end: number } {
+  const [start, end] = label.split('-').map(Number);
+  return { start, end: end || start };
+}
+
+function chapterLabel(book: BibleBook | undefined, chapterIndex: number, entryIndex: number): string {
+  return book?.verseLabels?.[chapterIndex]?.[entryIndex] ?? String(entryIndex + 1);
+}
+
+function findVerseEntry(book: BibleBook | undefined, chapterIndex: number, verse: number): number {
+  const chapter = book?.chapters[chapterIndex] ?? [];
+  const labels = book?.verseLabels?.[chapterIndex];
+  if (labels) {
+    const found = labels.findIndex((label) => {
+      const range = verseRange(label);
+      return verse >= range.start && verse <= range.end;
+    });
+    if (found >= 0) return found;
+  }
+  let nearest = 0;
+  for (let index = 0; index < chapter.length; index += 1) {
+    if (verseRange(chapterLabel(book, chapterIndex, index)).start <= verse) nearest = index;
+  }
+  return nearest;
 }
 
 export function Bible() {
@@ -128,37 +158,58 @@ export function Bible() {
   }, [data, params]);
 
   useEffect(() => {
-    if (highlight === null) return;
-    const target = document.getElementById(`bible-v-${highlight}`);
+    if (highlight === null || !data) return;
+    const activeBook = data.books[bookIndex];
+    const entry = findVerseEntry(activeBook, chapterIndex, highlight);
+    const start = verseRange(chapterLabel(activeBook, chapterIndex, entry)).start;
+    const target = document.getElementById(`bible-v-${start}`);
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [highlight, chapterIndex, bookIndex]);
+  }, [data, highlight, chapterIndex, bookIndex]);
 
   const book = data?.books[bookIndex];
   const chapter = book?.chapters[chapterIndex] ?? [];
+  const highlightEntry = book && highlight !== null ? findVerseEntry(book, chapterIndex, highlight) : null;
+  const highlightStart =
+    highlightEntry === null ? null : verseRange(chapterLabel(book, chapterIndex, highlightEntry)).start;
   const matchedDevotion = useMemo(() => {
-    if (!book || highlight === null) return null;
-    const active = normalizeBibleRef(`${book.name} ${chapterIndex + 1}:${highlight}`);
+    if (!book || highlightStart === null) return null;
+    const active = normalizeBibleRef(`${book.name} ${chapterIndex + 1}:${highlightStart}`);
     return (
       VERSES.find((verse) => {
         const ref = normalizeBibleRef(verse.ref);
         return ref === active || ref.startsWith(`${active}-`);
       }) ?? null
     );
-  }, [book, chapterIndex, highlight]);
+  }, [book, chapterIndex, highlightStart]);
   const todayDevotion = VERSES[verseOfDay().index];
   const devotionalVerse = matchedDevotion ?? todayDevotion;
   const devotionalIsDaily = !matchedDevotion;
   const results = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!data || needle.length < 3) return [];
-    const found: { bookIndex: number; book: string; chapter: number; verse: number; text: string }[] = [];
+    const found: {
+      bookIndex: number;
+      book: string;
+      chapter: number;
+      verse: number;
+      label: string;
+      text: string;
+    }[] = [];
     for (let b = 0; b < data.books.length; b++) {
       const current = data.books[b];
       for (let c = 0; c < current.chapters.length; c++) {
         const verses = current.chapters[c];
         for (let v = 0; v < verses.length; v++) {
           if (verses[v].toLowerCase().includes(needle)) {
-            found.push({ bookIndex: b, book: current.name, chapter: c + 1, verse: v + 1, text: verses[v] });
+            const label = chapterLabel(current, c, v);
+            found.push({
+              bookIndex: b,
+              book: current.name,
+              chapter: c + 1,
+              verse: verseRange(label).start,
+              label,
+              text: verses[v],
+            });
             if (found.length >= 60) return found;
           }
         }
@@ -239,10 +290,10 @@ export function Bible() {
       <div className="page-head">
         <div className="titles">
           <div className="eyebrow">Scripture shelf</div>
-          <h1 className="page-title">KJV &amp; Cebuano Bible</h1>
+          <h1 className="page-title">KJV &amp; Cebuano RCPV Bible</h1>
           <p className="page-sub">
-            Read the King James Version and the Cebuano Bible side by side with your study day. Both texts are public
-            domain and live inside SkyPrep after the first load.
+            Read the King James Version and the Revised Cebuano Popular Version side by side with your study day.
+            Both texts live inside SkyPrep after the first load.
           </p>
         </div>
         <div className="page-actions">
@@ -383,7 +434,7 @@ export function Bible() {
                     setSearch('');
                   }}
                 >
-                  <span className="bible-result-ref">{result.book} {result.chapter}:{result.verse}</span>
+                  <span className="bible-result-ref">{result.book} {result.chapter}:{result.label}</span>
                   <span className="bible-result-text">{result.text}</span>
                 </button>
               ))}
@@ -434,20 +485,22 @@ export function Bible() {
           </div>
           <div className="bible-verses">
             {chapter.map((verse, index) => {
-              const ref = bibleRef(book.name, chapterIndex + 1, index + 1);
+              const label = chapterLabel(book, chapterIndex, index);
+              const start = verseRange(label).start;
+              const ref = bibleRef(book.name, chapterIndex + 1, start);
               const mark = state.bibleMarks[ref];
               const editing = noteRef === ref;
               const picking = highlightRef === ref;
               return (
                 <div
-                  key={index}
-                  id={`bible-v-${index + 1}`}
-                  className={`bible-verse ${highlight === index + 1 ? 'highlight' : ''} ${
+                  key={`${start}-${index}`}
+                  id={`bible-v-${start}`}
+                  className={`bible-verse ${highlightStart === start ? 'highlight' : ''} ${
                     mark?.highlight ? `marked marked-${mark.highlight}` : ''
                   }`}
                 >
                   <div className="bible-verse-main">
-                    <span className="bible-verse-number">{index + 1}</span>
+                    <span className="bible-verse-number">{label}</span>
                     <span className="bible-verse-text">{verse}</span>
                     <div className="bible-verse-tools">
                       <button
@@ -567,7 +620,9 @@ export function Bible() {
           <p className="tiny muted mt-4">
             {translation === 'kjv'
               ? 'King James Version · public domain.'
-              : 'Cebuano Ang Biblia · public domain. Source: Beblia Holy Bible XML Format / CCEL.'}
+              : `Cebuano RCPV · Ang Bag-ong Maayong Balita Biblia · ${
+                  data.copyright ?? '© 1999 Philippine Bible Society'
+                }. For personal study.`}
           </p>
             </article>
           </div>

@@ -1,9 +1,9 @@
 # Bible texts
 
 - `kjv.json` — King James Version (public domain).
-- `ceb.json` — Cebuano Bible (Ang Biblia / Cebuano CBV, public domain; source: Beblia Holy Bible XML Format, which links to CCEL).
+- `ceb.json` — Revised Cebuano Popular Version (RCPV), *Ang Bag-ong Maayong Balita Biblia*, © 1999 Philippine Bible Society. Source: Beblia Holy Bible XML Format / Bible.com version 562. Included for personal study.
 
-The JSON files were converted from the public-domain XML files at
-https://github.com/Beblia/Holy-Bible-XML-Format. Book names were mapped to
-standard English and Cebuano names. These files are loaded only when the Bible
-reader is opened and are cached by the app's service worker after the first visit.
+The JSON files are loaded only when the Bible reader is opened and are cached by
+the app's service worker after the first visit. The RCPV edition merges some
+verses into a single paragraph; `verseLabels` in `ceb.json` records labels such
+as `2-11` so the reader can display the correct reference.
