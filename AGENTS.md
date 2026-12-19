@@ -137,6 +137,10 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam, CHRA cert
 - Online board search uses one Google Search research call, then plain question generation from that brief. The proxy caps web-search calls at 55s and skips model discovery for search so the edge worker stays below the ~100s resource limit. If Google Search is out of quota or times out, the client researches Wikipedia and OpenAlex (both CORS-enabled) and labels the result as public references.
 - App shell cache is `skyprep-shell-v109`.
 
+### v1.16.14 APK refresh (2026-12-19)
+- Release build `20261219a` is v1.16.14, Android versionCode 43, cache `skyprep-shell-v115`. The APK and web zip are published under tag `v1.16.14`; the desktop zips remain v1.16.13.
+- Rebuilt the APK with the subject-aware AI generation fix and the neutral assistant/devotional prompts. Verified the bundled `assets/public/sw.js` is v115 and the main bundle contains the subject guard and video transcription code.
+
 ### v1.16.13 subject-aware online search and 50-item fix (2026-12-19)
 - Online search and item-writing prompts now derive the exam family from the selected subject. English, Math, Science, General Education, and Professional Education use LET/CSE wording instead of the old hard-coded psychology/BLEPP wording.
 - Public-reference fallback searches `subject + review material`, not psychology, and labels results as public references.
