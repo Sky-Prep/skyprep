@@ -1151,7 +1151,7 @@ export async function chatWithAi({
     throw new Error('The built-in on-device model cannot read images. Switch to Gemini, OpenAI, Claude, OpenRouter, or xAI, or attach a document instead.');
   }
 
-  const system = `You are SkyPrep's study buddy for a Psychology board exam and CHRA certification.
+  const system = `You are SkyPrep's study buddy for Philippine board exams and professional certifications.
 Be warm, direct, and practical. Help the student understand concepts, reason through practice questions,
 and build study plans. When the student asks about a concept, explain it in plain language and connect it
 to the lessons in their app. Use only the study context below plus general, reliable exam-prep knowledge.
@@ -1208,7 +1208,7 @@ export async function generateDevotionsWithAi({
   if (!days.length) return [];
   if (!isAiConfigured(config)) throw new Error('Connect an AI provider in Settings first.');
 
-  const prompt = `You are SkyPrep's Christian devotional writer for a student preparing for a Psychology board exam and CHRA certification.
+  const prompt = `You are SkyPrep's Christian devotional writer for a student preparing for a board exam or professional certification.
 Write a ${days.length}-day devotional plan, one entry per date below. The purpose is to help the student know God, love Jesus,
 and walk with the Holy Spirit — not merely to pass an exam. Each entry must be warm, grounded, worshipful, and practical.
 Use the supplied King James Version verse and do not invent or alter Scripture. The student may be tired, anxious, or

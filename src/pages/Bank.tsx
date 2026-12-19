@@ -955,7 +955,7 @@ export function Bank() {
                 <input
                   id="ai-topic"
                   className="input"
-                  placeholder="e.g. Psychometric theories, labor relations, abnormal psychology"
+                  placeholder={aiSubjectName ? `e.g. a specific ${aiSubjectName} topic` : 'e.g. a specific topic'}
                   value={aiTopic}
                   onChange={(e) => setAiTopic(e.target.value)}
                 />

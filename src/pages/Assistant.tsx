@@ -80,7 +80,7 @@ function buildContext(state: ReturnType<typeof useApp>['state']): string {
     .join('\n\n');
   return [
     `Student: ${state.profile.name || 'Friend'}`,
-    `Exam: ${state.profile.examName || 'Psychology board exam'}`,
+    `Exam: ${state.profile.examName || 'Board exam'}`,
     state.profile.examDate ? `Exam date: ${state.profile.examDate}` : '',
     `Active subjects: ${active.map((subject) => subject.name).join(', ') || 'none'}`,
     `Question bank: ${stats.totalQuestions} questions, ${stats.answered} seen, ${stats.mastered} mastered, ${stats.accuracy}% accuracy.`,

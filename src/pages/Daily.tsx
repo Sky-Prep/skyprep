@@ -78,7 +78,7 @@ export function Daily() {
     try {
       const context = [
         `Student: ${state.profile.name || 'Friend'}`,
-        `Exam: ${state.profile.examName || 'Psychology board exam'}`,
+        `Exam: ${state.profile.examName || 'Board exam'}`,
         state.profile.examDate ? `Exam date: ${state.profile.examDate}` : '',
         `Active subjects: ${state.subjects.filter((subject) => subject.active).map((subject) => subject.name).join(', ') || 'none'}`,
         `Study progress: ${stats.answered} answered, ${stats.mastered} mastered, ${stats.accuracy}% accuracy.`,
