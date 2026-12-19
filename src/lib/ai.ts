@@ -1507,7 +1507,7 @@ export async function rewriteQuestionWithAi({
   sourceText?: string;
 }): Promise<GeneratedQuestion> {
   if (!isAiConfigured(config)) throw new Error('Connect an AI provider in Settings first.');
-  const prompt = `You are fixing one question for a Psychology board exam and CHRA reviewer.
+  const prompt = `You are fixing one question for the ${examLabel(subject)}.
 Rewrite the question below so it is clear, complete, self-contained, and has exactly one defensible answer.
 Preserve the concept being tested, but repair broken grammar, vague wording, missing context, or ambiguous choices.
 Never use "all of the above" or "none of the above". Use exactly four parallel, plausible options for a multiple-choice
@@ -1567,20 +1567,21 @@ export async function generateQuestionsForSubjectWithAi({
 }): Promise<GeneratedQuestion[]> {
   if (!isAiConfigured(config)) throw new Error('Connect an AI provider in Settings first.');
   const target = Math.max(1, Math.min(50, Math.trunc(maxQuestions)));
-  const batchSize = Math.min(10, target);
+  // Keep each proxy call small. Large batches can exceed the edge worker's compute budget.
+  const batchSize = Math.min(5, target);
   const all: GeneratedQuestion[] = [];
   const seen = new Set<string>();
   let attempts = 0;
 
-  while (all.length < target && attempts < 6) {
+  while (all.length < target && attempts < 14) {
     attempts += 1;
     const want = Math.min(batchSize, target - all.length);
-    const prompt = `You are an expert item writer for a Philippine Psychology board exam and CHRA certification reviewer.
+    const prompt = `You are an expert item writer for the ${examLabel(subject)}.
 Write ${want} fresh, exam-quality questions about ${subject}${topic ? `, focused on ${topic}` : ''}.
 ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
 
 Rules:
-- Use only established, defensible facts from standard psychology and HR references.
+- Use only established, defensible facts from standard ${subject} references.
 - At least one third of the items must be application or scenario questions, not simple recall.
 - Every multiple-choice item needs exactly four parallel, plausible options and one clearly correct answer.
 - Include true/false items only when the statement is unambiguous.
@@ -1597,13 +1598,23 @@ The answer is a zero-based index into choices.
 Subject: ${subject}
 ${topic ? `Topic: ${topic}` : 'Cover the major areas of the subject.'}
 ${boardContext ? `\nOfficial board coverage and item-writing guidance:\n${boardContext}` : ''}`;
-    const raw = await callAi(config, {
-      messages: [{ role: 'user', content: prompt }],
-      json: true,
-      temperature: 0.5,
-      maxOutputTokens: 8192,
-      timeoutMs: 240_000,
-    });
+    let raw: string;
+    try {
+      raw = await callAi(config, {
+        messages: [{ role: 'user', content: prompt }],
+        json: true,
+        temperature: 0.5,
+        maxOutputTokens: want <= 5 ? 4096 : 8192,
+        timeoutMs: 115_000,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (all.length) break;
+      if (isResourceError(message)) {
+        throw new Error('The AI hit its compute limit while writing this set. Try fewer questions or a more specific topic.');
+      }
+      throw error;
+    }
     for (const question of parseAiQuestions(raw, config.provider)) {
       const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
       if (!key || seen.has(key)) continue;
@@ -1636,6 +1647,24 @@ function isQuotaError(message: string): boolean {
 
 function isTimeoutError(message: string): boolean {
   return /\b504\b|abort|timed out|timeout|took too long|respond in time|video_timeout/i.test(message);
+}
+
+function isResourceError(message: string): boolean {
+  return /WORKER_RESOURCE_LIMIT|compute resources|resource limit|not having enough compute|\b546\b/i.test(message);
+}
+
+function examLabel(subject: string): string {
+  const value = subject.toLowerCase();
+  if (/psycholog|personality|abnormal|counseling|developmental|psychological assessment/.test(value)) {
+    return 'Philippine Psychology board exam (BLEPP)';
+  }
+  if (/human resource|labor|employment|compensation|recruitment|training|hr metrics|organizational behavior/.test(value)) {
+    return 'CHRA certification exam';
+  }
+  if (/english|mathematics|science|general education|professional education/.test(value)) {
+    return 'Philippine licensure exam for teachers (LET) or civil service exam';
+  }
+  return 'Philippine board or licensure exam';
 }
 
 async function callSkyPrepWebSearch(
@@ -1702,7 +1731,7 @@ async function searchPublicReferences(
   subject: string,
   topic?: string
 ): Promise<{ brief: string; sources: WebSource[] }> {
-  const query = [subject, topic, 'psychology'].filter(Boolean).join(' ');
+  const query = [subject, topic, 'review material'].filter(Boolean).join(' ');
   const parts: string[] = [];
   const sources: WebSource[] = [];
 
@@ -1760,7 +1789,7 @@ async function searchPublicReferences(
   }
 
   return {
-    brief: parts.length ? `Public psychology references:\n\n${parts.join('\n\n')}` : '',
+    brief: parts.length ? `Public references for ${subject}:\n\n${parts.join('\n\n')}` : '',
     sources,
   };
 }
@@ -1788,9 +1817,10 @@ async function generateWebQuestionsViaResearch({
       messages: [
         {
           role: 'user',
-          content: `You are a Philippine Psychology board exam researcher.
-Use Google Search to find publicly available BLEPP/board exam previous questions, review materials, exam recalls,
-and PRC board coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
+          content: `You are a Philippine board-exam researcher.
+Use Google Search to find publicly available previous questions, review materials, exam recalls,
+and official coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
+Focus on the ${examLabel(subject)}.
 
 Return a concise research brief, not questions. Include:
 1. Recurring topics and high-yield facts.
@@ -1815,10 +1845,10 @@ ${boardContext}` : ''}`,
     fallback = result.fallback ?? '';
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (isTimeoutError(message)) {
-      fallback = 'Online search took too long, so SkyPrep wrote fresh board-style questions without online sources.';
-    } else if (isQuotaError(message)) {
+    if (isQuotaError(message)) {
       fallback = 'Web search is out of quota, so SkyPrep wrote fresh board-style questions without online sources.';
+    } else if (isTimeoutError(message) || isResourceError(message)) {
+      fallback = 'Online search took too long, so SkyPrep wrote fresh board-style questions without online sources.';
     } else {
       throw error;
     }
@@ -1834,7 +1864,7 @@ ${boardContext}` : ''}`,
         seenUris.add(source.uri);
         sources.push(source);
       }
-      fallback = 'Google Search is unavailable right now, so SkyPrep used public psychology references instead.';
+      fallback = 'Google Search is unavailable right now, so SkyPrep used public references instead.';
     }
   }
 
@@ -1891,19 +1921,19 @@ export async function generateQuestionsFromWebWithAi({
     }
   };
 
-  while (all.length < target && attempts < 6) {
+  while (all.length < target && attempts < 14) {
     attempts += 1;
     const want = Math.min(batchSize, target - all.length);
-    const prompt = `You are a Philippine Psychology board exam researcher and expert item writer.
-Use Google Search to find publicly available BLEPP/board exam previous questions, review materials, exam recalls,
-and PRC board coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
+    const prompt = `You are a Philippine board-exam researcher and expert item writer for the ${examLabel(subject)}.
+Use Google Search to find publicly available previous questions, review materials, exam recalls,
+and official coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
 Study the recurring question patterns, high-yield facts, and the way previous board items were phrased.
 Then write ${want} NEW, exam-quality board-style questions inspired by those patterns.
 ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
 
 Rules:
 - Do not copy any source's question or explanation verbatim. Write fresh wording.
-- Use only defensible facts from standard psychology/HR references and reputable review sources.
+- Use only defensible facts from standard ${subject} references and reputable review sources.
 - Include application and scenario items, not only recall.
 - Every multiple-choice item needs exactly four parallel, plausible options and one clearly correct answer.
 - Never use "all of the above" or "none of the above".
@@ -1931,7 +1961,7 @@ ${boardContext}` : ''}`;
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const timedOut = isTimeoutError(message) && !isQuotaError(message);
+      const timedOut = (isTimeoutError(message) || isResourceError(message)) && !isQuotaError(message);
       if (!fallbackUsed && (isQuotaError(message) || timedOut)) {
         fallbackUsed = true;
         const remaining = Math.max(1, target - all.length);

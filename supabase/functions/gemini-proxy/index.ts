@@ -299,7 +299,8 @@ async function callGemini(
   body: ProxyBody
 ): Promise<{ text: string; model: string; sources: WebSource[]; fallback?: string }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
-  const discovered = body.videoUrl || body.webSearch ? [] : await availableModels(apiKey);
+  // JSON item-writing calls already name a model. Skipping discovery keeps each batch well inside the worker budget.
+  const discovered = body.videoUrl || body.webSearch || body.json ? [] : await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
   const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
   const fastVideoModel = /flash-lite/i.test(selected) ? selected : VIDEO_MODELS[0];
@@ -319,8 +320,8 @@ async function callGemini(
     ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 25_000, 25_000) }
     : body.webSearch
       ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 55_000, 55_000) }
-      : body;
-  const deadline = Date.now() + (body.videoUrl ? 130_000 : body.webSearch ? 85_000 : 300_000);
+      : { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 115_000, 115_000) };
+  const deadline = Date.now() + (body.videoUrl ? 130_000 : body.webSearch ? 85_000 : 115_000);
 
   for (const [index, model] of candidates.entries()) {
     if (body.videoUrl && index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));

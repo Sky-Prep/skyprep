@@ -4,6 +4,7 @@ const proxy = vi.hoisted(() => ({
   calls: [] as Array<{ messages?: Array<{ content?: string }> }>,
   sources: [] as Array<{ title?: string; uri: string }>,
   fallback: '' as string,
+  researchError: '' as string,
 }));
 
 vi.mock('./supabase', () => ({
@@ -16,6 +17,12 @@ vi.mock('./supabase', () => ({
         proxy.calls.push(options.body);
         const prompt = options.body.messages?.[0]?.content ?? '';
         if (/Return a concise research brief/i.test(prompt)) {
+          if (proxy.researchError) {
+            return {
+              data: null,
+              error: { context: new Response(JSON.stringify({ error: proxy.researchError }), { status: 546 }) },
+            };
+          }
           return {
             data: { text: 'Recurring topics: leadership, motivation, and group dynamics.', sources: proxy.sources, fallback: proxy.fallback },
             error: null,
@@ -49,6 +56,7 @@ beforeEach(() => {
   proxy.calls = [];
   proxy.sources = [];
   proxy.fallback = '';
+  proxy.researchError = '';
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
 });
 
@@ -73,7 +81,7 @@ describe('SkyPrep web search', () => {
     expect(result.fallback).toBeUndefined();
   });
 
-  it('uses public psychology references when Google Search is out of quota', async () => {
+  it('uses public references when Google Search is out of quota', async () => {
     proxy.fallback = 'Web search is out of quota, so SkyPrep wrote fresh questions without online sources.';
     vi.stubGlobal(
       'fetch',
@@ -102,8 +110,39 @@ describe('SkyPrep web search', () => {
 
     expect(result.questions).toHaveLength(1);
     expect(result.sources[0]?.title).toContain('Wikipedia');
-    expect(result.fallback).toContain('public psychology references');
-    expect(proxy.calls[1]?.messages?.[0]?.content).toContain('Public psychology references');
+    expect(result.fallback).toContain('public references');
+    expect(proxy.calls[1]?.messages?.[0]?.content).toContain('Public references for Industrial / Organizational Psychology');
+  });
+
+  it('uses the selected subject in English instead of psychology prompts', async () => {
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'skyprep', apiKey: '', model: 'gemini-3.8-flash' },
+      subject: 'English',
+      maxQuestions: 1,
+    });
+
+    const prompts = proxy.calls.map((call) => call.messages?.[0]?.content ?? '');
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('English');
+      expect(prompt).not.toMatch(/psycholog/i);
+    }
+    expect(prompts[0]).toContain('licensure exam for teachers');
+    expect(result.questions).toHaveLength(1);
+  });
+
+  it('falls back to fresh questions when the search worker hits its compute limit', async () => {
+    proxy.researchError = 'Function failed due to not having enough compute resources (please check logs)';
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'skyprep', apiKey: '', model: 'gemini-3.8-flash' },
+      subject: 'English',
+      maxQuestions: 1,
+    });
+
+    expect(result.questions).toHaveLength(1);
+    expect(result.sources).toEqual([]);
+    expect(result.fallback).toContain('took too long');
+    expect(proxy.calls).toHaveLength(2);
   });
 
   it('uses the proxy fallback instead of showing a timeout error', async () => {

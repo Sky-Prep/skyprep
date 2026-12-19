@@ -1,6 +1,6 @@
 # SkyPrep
 
-Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA certification. State is persisted locally in IndexedDB; the production build is a PWA with a service worker.
+Vite + React + TypeScript exam-prep app for the Psychology board exam, CHRA certification, and general board/licensure subjects. State is persisted locally in IndexedDB; the production build is a PWA with a service worker.
 
 ## Commands
 
@@ -134,8 +134,13 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - State migration v8 no longer injects missing board subjects into an onboarded library. It also pauses empty starter subjects that older migrations added, so they stay out of practice, upload, bank, library, and progress lists.
 - Subject pickers and progress views use active subjects only. The Subjects page hides paused subjects by default and offers a "Show paused" control to re-enable them.
 - Subject deletes now use cloud tombstones (`study_deletions.kind = subjects`), so a removed subject cannot be pulled back from Supabase on the next sync.
-- Online board search uses one Google Search research call, then plain question generation from that brief. The proxy caps web-search calls at 55s and skips model discovery for search so the edge worker stays below the ~100s resource limit. If Google Search is out of quota or times out, the client researches Wikipedia and OpenAlex (both CORS-enabled) and labels the result as public psychology references.
-- App shell cache is `skyprep-shell-v108`.
+- Online board search uses one Google Search research call, then plain question generation from that brief. The proxy caps web-search calls at 55s and skips model discovery for search so the edge worker stays below the ~100s resource limit. If Google Search is out of quota or times out, the client researches Wikipedia and OpenAlex (both CORS-enabled) and labels the result as public references.
+- App shell cache is `skyprep-shell-v109`.
+
+### v1.16.13 subject-aware online search and 50-item fix (2026-12-19)
+- Online search and item-writing prompts now derive the exam family from the selected subject. English, Math, Science, General Education, and Professional Education use LET/CSE wording instead of the old hard-coded psychology/BLEPP wording.
+- Public-reference fallback searches `subject + review material`, not psychology, and labels results as public references.
+- Question generation now writes 5 items per proxy call so a 50-item request stays under the edge worker budget. Non-web proxy calls cap at 115s, skip model discovery for JSON item calls, and treat `WORKER_RESOURCE_LIMIT` / compute-limit errors as a graceful fallback instead of surfacing the raw 546 error.
 
 ### v1.16.13 video review transcription (2026-12-18)
 - Release build `20261218p` is v1.16.13, Android versionCode 42. The APK, web zip, and both Windows zips are published under tag `v1.16.13`.
