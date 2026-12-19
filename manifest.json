@@ -3,8 +3,8 @@
     "file": "assets/_commonjs-dynamic-modules-TDtrdbi3.js",
     "name": "_commonjs-dynamic-modules"
   },
-  "_cfb-BDOs3Do6.js": {
-    "file": "assets/cfb-BDOs3Do6.js",
+  "_cfb-Cf9A7evs.js": {
+    "file": "assets/cfb-Cf9A7evs.js",
     "name": "cfb",
     "isDynamicEntry": true,
     "imports": [
@@ -12,34 +12,34 @@
       "__commonjs-dynamic-modules-TDtrdbi3.js"
     ]
   },
-  "_index-D5TnlYJq.js": {
-    "file": "assets/index-D5TnlYJq.js",
+  "_index-BmszsEXV.js": {
+    "file": "assets/index-BmszsEXV.js",
     "name": "index",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_jszip.min-BgWoSWmh.js"
+      "_jszip.min-5y0DCkie.js"
     ]
   },
-  "_jszip.min-BGHvmBh3.js": {
-    "file": "assets/jszip.min-BGHvmBh3.js",
-    "name": "jszip.min",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_jszip.min-BgWoSWmh.js"
-    ]
-  },
-  "_jszip.min-BgWoSWmh.js": {
-    "file": "assets/jszip.min-BgWoSWmh.js",
+  "_jszip.min-5y0DCkie.js": {
+    "file": "assets/jszip.min-5y0DCkie.js",
     "name": "jszip.min",
     "imports": [
       "index.html",
       "__commonjs-dynamic-modules-TDtrdbi3.js"
     ]
   },
+  "_jszip.min-DmWNPKpB.js": {
+    "file": "assets/jszip.min-DmWNPKpB.js",
+    "name": "jszip.min",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_jszip.min-5y0DCkie.js"
+    ]
+  },
   "index.html": {
-    "file": "assets/index-nkDoQreo.js",
+    "file": "assets/index-q3MwfgrK.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -51,7 +51,7 @@
       "node_modules/@wllama/wllama/esm/wasm-from-cdn.js",
       "node_modules/@capgo/capacitor-printer/dist/esm/web.js",
       "node_modules/docx-preview/dist/docx-preview.mjs",
-      "_index-D5TnlYJq.js",
+      "_index-BmszsEXV.js",
       "node_modules/pptx-preview/dist/pptx-preview.es.js",
       "node_modules/xlsx/xlsx.mjs",
       "node_modules/pdfjs-dist/build/pdf.mjs",
@@ -60,12 +60,12 @@
       "node_modules/pdfjs-dist/build/pdf.worker.min.mjs?url",
       "node_modules/pdfjs-dist/legacy/build/pdf.mjs",
       "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs?url",
-      "_index-D5TnlYJq.js",
-      "_jszip.min-BGHvmBh3.js",
-      "_jszip.min-BGHvmBh3.js",
+      "_index-BmszsEXV.js",
+      "_jszip.min-DmWNPKpB.js",
+      "_jszip.min-DmWNPKpB.js",
       "node_modules/xlsx/xlsx.mjs",
-      "_jszip.min-BGHvmBh3.js",
-      "_cfb-BDOs3Do6.js",
+      "_jszip.min-DmWNPKpB.js",
+      "_cfb-Cf9A7evs.js",
       "node_modules/@capgo/capacitor-native-biometric/dist/esm/web.js"
     ],
     "css": [
@@ -77,7 +77,7 @@
     ]
   },
   "node_modules/@capacitor/app/dist/esm/web.js": {
-    "file": "assets/web-CQvboICP.js",
+    "file": "assets/web-B9y16nsT.js",
     "name": "web",
     "src": "node_modules/@capacitor/app/dist/esm/web.js",
     "isDynamicEntry": true,
@@ -86,7 +86,7 @@
     ]
   },
   "node_modules/@capacitor/browser/dist/esm/web.js": {
-    "file": "assets/web-g1nUOqux.js",
+    "file": "assets/web-DsGe29IP.js",
     "name": "web",
     "src": "node_modules/@capacitor/browser/dist/esm/web.js",
     "isDynamicEntry": true,
@@ -95,7 +95,7 @@
     ]
   },
   "node_modules/@capgo/capacitor-native-biometric/dist/esm/web.js": {
-    "file": "assets/web-Bea6Xb91.js",
+    "file": "assets/web-BffykR8a.js",
     "name": "web",
     "src": "node_modules/@capgo/capacitor-native-biometric/dist/esm/web.js",
     "isDynamicEntry": true,
@@ -104,7 +104,7 @@
     ]
   },
   "node_modules/@capgo/capacitor-printer/dist/esm/web.js": {
-    "file": "assets/web-CP5NT-tz.js",
+    "file": "assets/web-Bp5h5DnV.js",
     "name": "web",
     "src": "node_modules/@capgo/capacitor-printer/dist/esm/web.js",
     "isDynamicEntry": true,
@@ -131,14 +131,14 @@
     "isDynamicEntry": true
   },
   "node_modules/docx-preview/dist/docx-preview.mjs": {
-    "file": "assets/docx-preview-BGDPLU38.js",
+    "file": "assets/docx-preview-BKzI9T37.js",
     "name": "docx-preview",
     "src": "node_modules/docx-preview/dist/docx-preview.mjs",
     "isDynamicEntry": true,
     "imports": [
-      "_jszip.min-BGHvmBh3.js",
+      "_jszip.min-DmWNPKpB.js",
       "index.html",
-      "_jszip.min-BgWoSWmh.js",
+      "_jszip.min-5y0DCkie.js",
       "__commonjs-dynamic-modules-TDtrdbi3.js"
     ]
   },
@@ -181,14 +181,14 @@
     ]
   },
   "node_modules/pptx-preview/dist/pptx-preview.es.js": {
-    "file": "assets/pptx-preview.es-k0_bjQ2X.js",
+    "file": "assets/pptx-preview.es-cO26tWNj.js",
     "name": "pptx-preview.es",
     "src": "node_modules/pptx-preview/dist/pptx-preview.es.js",
     "isDynamicEntry": true,
     "imports": [
-      "_jszip.min-BGHvmBh3.js",
+      "_jszip.min-DmWNPKpB.js",
       "index.html",
-      "_jszip.min-BgWoSWmh.js",
+      "_jszip.min-5y0DCkie.js",
       "__commonjs-dynamic-modules-TDtrdbi3.js"
     ]
   },
