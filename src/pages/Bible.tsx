@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { SectionHead, useToast } from '../components/ui';
 import { DevotionCard } from '../components/DevotionCard';
+import { canonicalBook } from '../lib/bibleBooks';
 import { VERSES, verseOfDay } from '../lib/verses';
 import { useApp } from '../store/store';
 import type { BibleHighlight } from '../types';
@@ -48,8 +49,6 @@ const HIGHLIGHTS: { value: BibleHighlight; label: string }[] = [
   { value: 'green', label: 'Sage' },
 ];
 
-const BOOK_ALIASES: Record<string, string> = { Psalm: 'Psalms', Ps: 'Psalms' };
-
 function bibleRef(book: string, chapter: number, verse: number): string {
   return `${book} ${chapter}:${verse}`;
 }
@@ -57,14 +56,10 @@ function bibleRef(book: string, chapter: number, verse: number): string {
 function parseBibleRef(ref: string): { book: string; chapter: number; verse: number } | null {
   const match = ref.match(/^(.+?)\s+(\d+):(\d+)$/);
   if (!match) return null;
-  return { book: BOOK_ALIASES[match[1]] ?? match[1], chapter: Number(match[2]), verse: Number(match[3]) };
+  return { book: canonicalBook(match[1]), chapter: Number(match[2]), verse: Number(match[3]) };
 }
 
 const cache = new Map<Translation, BibleData>();
-
-function normalizeBibleRef(ref: string): string {
-  return ref.replace(/^Psalm\b/i, 'Psalms').replace(/\s+/g, ' ').trim().toLowerCase();
-}
 
 function verseRange(label: string): { start: number; end: number } {
   const [start, end] = label.split('-').map(Number);
@@ -146,8 +141,9 @@ export function Bible() {
     const bookName = params.get('book');
     const chapter = Number(params.get('chapter') ?? '1');
     const verse = Number(params.get('verse') ?? '0');
+    const target = bookName ? canonicalBook(bookName).toLowerCase() : '';
     const found = bookName
-      ? data.books.findIndex((book) => book.name.toLowerCase() === bookName.toLowerCase())
+      ? data.books.findIndex((book) => canonicalBook(book.name).toLowerCase() === target)
       : -1;
     if (found >= 0) {
       setBookIndex(found);
@@ -173,11 +169,16 @@ export function Bible() {
     highlightEntry === null ? null : verseRange(chapterLabel(book, chapterIndex, highlightEntry)).start;
   const matchedDevotion = useMemo(() => {
     if (!book || highlightStart === null) return null;
-    const active = normalizeBibleRef(`${book.name} ${chapterIndex + 1}:${highlightStart}`);
+    const activeBook = canonicalBook(book.name).toLowerCase();
     return (
       VERSES.find((verse) => {
-        const ref = normalizeBibleRef(verse.ref);
-        return ref === active || ref.startsWith(`${active}-`);
+        const match = verse.ref.match(/^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$/);
+        if (!match) return false;
+        if (canonicalBook(match[1]).toLowerCase() !== activeBook) return false;
+        if (Number(match[2]) !== chapterIndex + 1) return false;
+        const start = Number(match[3]);
+        const end = Number(match[4] ?? match[3]);
+        return highlightStart >= start && highlightStart <= end;
       }) ?? null
     );
   }, [book, chapterIndex, highlightStart]);
@@ -280,7 +281,9 @@ export function Bible() {
     if (!data) return;
     const parsed = parseBibleRef(ref);
     if (!parsed) return;
-    const nextBook = data.books.findIndex((item) => item.name.toLowerCase() === parsed.book.toLowerCase());
+    const nextBook = data.books.findIndex(
+      (item) => canonicalBook(item.name).toLowerCase() === parsed.book.toLowerCase()
+    );
     if (nextBook < 0) return;
     jump(nextBook, parsed.chapter - 1, parsed.verse);
   };
