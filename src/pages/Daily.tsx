@@ -169,6 +169,7 @@ export function Daily() {
                 <div className="verse-language cebuano">
                   <div className="verse-ref"><BookOpen size={13} /> Cebuano · RCPV</div>
                   <blockquote className="verse-text">“{cebuano}”</blockquote>
+                  <div className="tiny muted" style={{ marginTop: 6 }}>RCPV © 1999 Philippine Bible Society</div>
                 </div>
               )}
             </div>
