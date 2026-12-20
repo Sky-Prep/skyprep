@@ -1031,6 +1031,9 @@ button.saved-item-open { cursor: pointer; }
 .call-card.call-active .call-status-dot { background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, .13); }
 .call-hint { margin-top: 10px !important; font-size: 11px !important; color: rgba(255,255,255,.55) !important; }
 .call-relay-hint { color: #ffd166 !important; }
+.call-debug { margin-top: 8px; font-size: 11px; color: rgba(255,255,255,.62); }
+.call-debug summary { cursor: pointer; color: rgba(255,255,255,.78); }
+.call-debug p { margin: 4px 0 0; }
 .call-btn { transition: transform .16s ease, background .16s ease, box-shadow .16s ease; }
 .call-btn:hover { transform: translateY(-2px); }
 .call-btn.accept { box-shadow: 0 12px 30px -12px rgba(34, 197, 94, .8); animation: acceptGlow 2.2s ease-in-out infinite; }

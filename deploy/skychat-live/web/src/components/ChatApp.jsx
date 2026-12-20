@@ -510,6 +510,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const callTimeoutRef = useRef(0);
   const callRetryRef = useRef(0);
   const iceSendQueueRef = useRef(Promise.resolve());
+  const iceStatsRef = useRef({});
   const callLogDoneRef = useRef(false);
   const toastTimerRef = useRef(0);
   const lockedRef = useRef(true);
@@ -2632,6 +2633,7 @@ export function ChatApp({ token, user, onUserChange }) {
     stopRingtone();
     clearCallRetry();
     iceSendQueueRef.current = Promise.resolve();
+    iceStatsRef.current = {};
     setCallMinimized(false);
     const current = callRef.current;
     const duration = remote?.duration != null
@@ -2685,6 +2687,13 @@ export function ChatApp({ token, user, onUserChange }) {
     cleanupCall(true, 'failed');
   };
 
+  const recordIce = (candidate) => {
+    const type = candidate?.type || 'unknown';
+    iceStatsRef.current = { ...iceStatsRef.current, [type]: (iceStatsRef.current[type] || 0) + 1 };
+    if (callRef.current) callRef.current = { ...callRef.current, ice: { ...iceStatsRef.current } };
+    setCallState((current) => (current ? { ...current, ice: { ...iceStatsRef.current } } : current));
+  };
+
   const sendIce = (conversationId, candidate, to = '') => {
     iceSendQueueRef.current = iceSendQueueRef.current
       .then(() => socketRef.current?.emit('call:ice', {
@@ -2700,7 +2709,9 @@ export function ChatApp({ token, user, onUserChange }) {
     void warmTurnServers();
     const pc = new RTCPeerConnection(rtcConfiguration());
     pc.onicecandidate = (event) => {
-      if (event.candidate && socketRef.current) {
+      if (!event.candidate) return;
+      recordIce(event.candidate);
+      if (socketRef.current) {
         void sendIce(conversationId, event.candidate.toJSON ? event.candidate.toJSON() : event.candidate);
       }
     };
@@ -2753,7 +2764,9 @@ export function ChatApp({ token, user, onUserChange }) {
     void warmTurnServers();
     const pc = new RTCPeerConnection(rtcConfiguration());
     pc.onicecandidate = (event) => {
-      if (event.candidate && socketRef.current) {
+      if (!event.candidate) return;
+      recordIce(event.candidate);
+      if (socketRef.current) {
         void sendIce(conversationId, event.candidate.toJSON ? event.candidate.toJSON() : event.candidate, remoteId);
       }
     };
@@ -2981,6 +2994,7 @@ export function ChatApp({ token, user, onUserChange }) {
         videoError,
         cameraId,
         relayReady,
+        ice: { ...iceStatsRef.current },
         peer: { name: activeDisplayName, avatarUrl: active.photo || '', accent: 'sky' },
         members: (active.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
         conversationId: active.id,
@@ -3071,6 +3085,7 @@ export function ChatApp({ token, user, onUserChange }) {
         videoError,
         cameraId,
         relayReady,
+        ice: { ...iceStatsRef.current },
         peer: activePeerDisplay,
         conversationId: active.id,
         localStream: stream,
@@ -3176,6 +3191,7 @@ export function ChatApp({ token, user, onUserChange }) {
         videoError,
         cameraId,
         relayReady: relayReady && incoming.relayReady !== false,
+        ice: { ...iceStatsRef.current },
         localStream: stream,
         remoteStream: groupCall ? null : (callRef.current?.remoteStream || incoming.remoteStream || null),
         remoteStreams: groupCall ? (callRef.current?.remoteStreams || {}) : {},
@@ -5854,6 +5870,13 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
           <p className="call-status"><span className="call-status-dot" /> {status}</p>
           {!active && call.relayReady === false && (
             <p className="call-hint call-relay-hint">Relay unavailable — trying a direct connection.</p>
+          )}
+          {!active && (
+            <details className="call-debug">
+              <summary>Connection details</summary>
+              <p>Relay: {call.relayReady === false ? 'unavailable' : 'ready'}</p>
+              <p>ICE: {Object.entries(call.ice || {}).map(([type, count]) => `${type} ${count}`).join(' · ') || 'gathering…'}</p>
+            </details>
           )}
           {!video && active && <div className="call-wave"><i /><i /><i /><i /><i /></div>}
           {active && audioBlocked && (
