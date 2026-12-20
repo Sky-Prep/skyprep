@@ -126,6 +126,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam, CHRA cert
 
 - A call is not connected when the SDP answer arrives. `markCallAnswered()` moves the call to `connecting` and starts a 20s ICE watchdog; only `RTCPeerConnection.connectionState === 'connected'` calls `markCallConnected()` and starts the duration timer. Do not set `connectedAt` on the answer, or an ICE failure leaves the overlay stuck on "Connected" with no audio and `failCall()` refuses to clean it up.
 - The request Supabase client must authenticate Realtime through the `accessToken` callback (`getFreshToken` in `supabase.js`), not a one-off `realtime.setAuth(token)`. A manual token closes private `skychat:<id>` channels when the JWT expires, so calls stop connecting after roughly an hour while REST messages keep working. `getFreshToken()` refreshes the session/refresh token before returning.
+- The embedded iframe must store the parent's `refreshToken` from the `skychat:token` message (`acceptParentToken` in `App.jsx`). Without it the iframe cannot refresh its access token once the JWT expires; the parent's `refreshToken` is the only refresh credential available in the iframe.
 - A disconnected call that was previously connected gets a 15s grace period, then ends with a "call was lost" notice. A pre-connection ICE `failed` state still ends with the "could not connect" retry notice.
 
 ### v1.16.8 true per-conversation nicknames (2026-12-18, superseded by v1.16.9)
