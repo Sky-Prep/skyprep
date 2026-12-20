@@ -123,10 +123,11 @@ export function App() {
       readyTimeout = 0;
     };
     const parentTarget = /^https?:/i.test(parentOrigin) ? parentOrigin : '*';
-    const acceptParentToken = async (nextToken, nextUser = null) => {
+    const acceptParentToken = async (nextToken, nextUser = null, nextRefreshToken = '') => {
       if (!nextToken) return;
       setToken(nextToken);
       setLocalToken(nextToken);
+      if (nextRefreshToken) setRefreshToken(nextRefreshToken);
       const cached = nextUser || readCachedUser(nextToken);
       if (cached) {
         setUser(cached);
@@ -177,7 +178,11 @@ export function App() {
       if (data?.type === 'skychat:token' && data.token) {
         stopReady();
         window.parent.postMessage({ type: 'skychat:auth-ok' }, parentTarget);
-        void acceptParentToken(String(data.token), data.user || null);
+        void acceptParentToken(
+          String(data.token),
+          data.user || null,
+          data.refreshToken ? String(data.refreshToken) : ''
+        );
       }
     };
     window.addEventListener('message', onMessage);
