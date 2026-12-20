@@ -2596,7 +2596,7 @@ export function ChatApp({ token, user, onUserChange }) {
     callTimeoutRef.current = window.setTimeout(() => {
       const current = callRef.current;
       if (current && !current.connectedAt && current.status !== 'failed') {
-        showToast('The call could not connect. Check your connection and try again.', 7000);
+        showToast('The call could not connect. Try again, or switch one device to Wi-Fi if this repeats.', 8000);
         cleanupCall(true, 'failed');
       }
     }, 20000);
@@ -2742,7 +2742,7 @@ export function ChatApp({ token, user, onUserChange }) {
           cleanupCall(false, 'failed');
           return;
         }
-        failCall('The call could not connect. Check your connection and try again.');
+        failCall('The call could not connect. Try again, or switch one device to Wi-Fi if this repeats.');
       }
     };
     pcRef.current = pc;
