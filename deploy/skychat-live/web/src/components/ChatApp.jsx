@@ -237,6 +237,25 @@ function rtcConfiguration() {
   };
 }
 
+function waitForIceGathering(pc, timeout = 2500) {
+  if (!pc || pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      pc.removeEventListener?.('icegatheringstatechange', onChange);
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const onChange = () => {
+      if (pc.iceGatheringState === 'complete') finish();
+    };
+    pc.addEventListener?.('icegatheringstatechange', onChange);
+    const timer = window.setTimeout(finish, timeout);
+  });
+}
+
 function sdpHasVideo(description) {
   return /^m=video /m.test(description?.sdp || '');
 }
@@ -490,6 +509,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const callRef = useRef(null);
   const callTimeoutRef = useRef(0);
   const callRetryRef = useRef(0);
+  const iceSendQueueRef = useRef(Promise.resolve());
   const callLogDoneRef = useRef(false);
   const toastTimerRef = useRef(0);
   const lockedRef = useRef(true);
@@ -2611,6 +2631,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const cleanupCall = (notify = true, reason = 'hangup', remote = null) => {
     stopRingtone();
     clearCallRetry();
+    iceSendQueueRef.current = Promise.resolve();
     setCallMinimized(false);
     const current = callRef.current;
     const duration = remote?.duration != null
@@ -2664,15 +2685,23 @@ export function ChatApp({ token, user, onUserChange }) {
     cleanupCall(true, 'failed');
   };
 
+  const sendIce = (conversationId, candidate, to = '') => {
+    iceSendQueueRef.current = iceSendQueueRef.current
+      .then(() => socketRef.current?.emit('call:ice', {
+        conversationId,
+        ...(to ? { to } : {}),
+        candidate,
+      }))
+      .catch(() => {});
+    return iceSendQueueRef.current;
+  };
+
   const makePeer = (conversationId) => {
     void warmTurnServers();
     const pc = new RTCPeerConnection(rtcConfiguration());
     pc.onicecandidate = (event) => {
       if (event.candidate && socketRef.current) {
-        socketRef.current.emit('call:ice', {
-          conversationId,
-          candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
-        });
+        void sendIce(conversationId, event.candidate.toJSON ? event.candidate.toJSON() : event.candidate);
       }
     };
     pc.ontrack = (event) => {
@@ -2725,11 +2754,7 @@ export function ChatApp({ token, user, onUserChange }) {
     const pc = new RTCPeerConnection(rtcConfiguration());
     pc.onicecandidate = (event) => {
       if (event.candidate && socketRef.current) {
-        socketRef.current.emit('call:ice', {
-          conversationId,
-          to: remoteId,
-          candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
-        });
+        void sendIce(conversationId, event.candidate.toJSON ? event.candidate.toJSON() : event.candidate, remoteId);
       }
     };
     pc.ontrack = (event) => {
@@ -3054,6 +3079,7 @@ export function ChatApp({ token, user, onUserChange }) {
         connectedAt: null,
       });
       startRingtone('outgoing');
+      await waitForIceGathering(pc);
       const offerPayload = {
         conversationId: active.id,
         callId,
@@ -3130,6 +3156,7 @@ export function ChatApp({ token, user, onUserChange }) {
       for (const candidate of queued) await pc.addIceCandidate(candidate);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      await waitForIceGathering(pc);
       const sent = await sendCallSignal('call:answer', {
         conversationId: incoming.conversationId,
         to: incoming.callerId,
