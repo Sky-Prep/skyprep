@@ -510,6 +510,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const callRef = useRef(null);
   const callTimeoutRef = useRef(0);
   const callRetryRef = useRef(0);
+  const answerRetryRef = useRef(0);
   const iceSendQueueRef = useRef(Promise.resolve());
   const iceStatsRef = useRef({});
   const callLogDoneRef = useRef(false);
@@ -2566,8 +2567,14 @@ export function ChatApp({ token, user, onUserChange }) {
     callRetryRef.current = 0;
   };
 
+  const clearAnswerRetry = () => {
+    if (answerRetryRef.current) window.clearInterval(answerRetryRef.current);
+    answerRetryRef.current = 0;
+  };
+
   const markCallConnected = () => {
     stopRingtone();
+    clearAnswerRetry();
     clearCallRetry();
     if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
     callTimeoutRef.current = 0;
@@ -2633,6 +2640,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const cleanupCall = (notify = true, reason = 'hangup', remote = null) => {
     stopRingtone();
     clearCallRetry();
+    clearAnswerRetry();
     iceSendQueueRef.current = Promise.resolve();
     iceStatsRef.current = {};
     setCallMinimized(false);
@@ -3199,6 +3207,23 @@ export function ChatApp({ token, user, onUserChange }) {
         connectedAt: alreadyConnected ? Date.now() : null,
       });
       markCallAnswered(pc);
+      const answerPayload = {
+        conversationId: incoming.conversationId,
+        to: incoming.callerId,
+        sdp: pc.localDescription || answer,
+      };
+      clearAnswerRetry();
+      answerRetryRef.current = window.setInterval(() => {
+        const current = callRef.current;
+        if (!current || current.callId !== incoming.callId || current.connectedAt || current.status === 'failed') {
+          clearAnswerRetry();
+          return;
+        }
+        void Promise.resolve(socketRef.current?.emit('call:answer', {
+          ...answerPayload,
+          sdp: pcRef.current?.localDescription || answerPayload.sdp,
+        })).catch(() => {});
+      }, 3000);
       if (groupCall) {
         socketRef.current?.emit('call:joined', {
           conversationId: incoming.conversationId,
