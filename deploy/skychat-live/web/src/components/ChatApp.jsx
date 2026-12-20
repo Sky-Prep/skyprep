@@ -5874,7 +5874,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
           {!active && (
             <details className="call-debug">
               <summary>Connection details</summary>
-              <p>Relay: {call.relayReady === false ? 'unavailable' : 'ready'}</p>
+              <p>Relay: {call.relayReady === false ? 'unavailable' : call.relayReady === true ? 'ready' : 'unknown'}</p>
               <p>ICE: {Object.entries(call.ice || {}).map(([type, count]) => `${type} ${count}`).join(' · ') || 'gathering…'}</p>
             </details>
           )}
