@@ -60,9 +60,43 @@ export async function getSession() {
   return data.session || null;
 }
 
+export async function getFreshToken() {
+  const stored = storage.getItem(TOKEN_KEY) || '';
+  const claims = decodeJwt(stored);
+  if (stored && (!claims?.exp || Number(claims.exp) * 1000 > Date.now() + 60_000)) {
+    return stored;
+  }
+  const supabase = getSupabase();
+  if (supabase) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.access_token) {
+        setToken(data.session.access_token);
+        if (data.session.refresh_token) setRefreshToken(data.session.refresh_token);
+        return data.session.access_token;
+      }
+    } catch {
+      // Fall through to the refresh-token path.
+    }
+    const refresh = storage.getItem(REFRESH_KEY) || '';
+    if (refresh) {
+      try {
+        const { data, error } = await supabase.auth.refreshSession({ refresh_token: refresh });
+        if (!error && data.session?.access_token) {
+          setToken(data.session.access_token);
+          setRefreshToken(data.session.refresh_token || refresh);
+          return data.session.access_token;
+        }
+      } catch {
+        // The session cannot be refreshed; use the stored token for REST calls.
+      }
+    }
+  }
+  return stored;
+}
+
 export async function getAccessToken() {
-  const session = await getSession();
-  return session?.access_token || storage.getItem(TOKEN_KEY) || '';
+  return getFreshToken();
 }
 
 export function getToken() {
@@ -88,16 +122,12 @@ export async function getRequestClient() {
   const claims = decodeJwt(stored);
   const fresh = !claims?.exp || Number(claims.exp) * 1000 > Date.now() + 30_000;
   if (stored && fresh) {
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    // The accessToken callback keeps Realtime authenticated after the short-lived
+    // JWT expires; a one-off setAuth() token closes private channels at expiry.
+    return createClient(SUPABASE_URL, SUPABASE_KEY, {
+      accessToken: getFreshToken,
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { headers: { Authorization: `Bearer ${stored}` } },
     });
-    try {
-      supabase.realtime.setAuth(stored);
-    } catch {
-      // Realtime is optional for one-shot REST calls.
-    }
-    return supabase;
   }
   const session = await getSession();
   if (session) {

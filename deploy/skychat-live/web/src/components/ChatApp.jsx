@@ -43,6 +43,8 @@ import {
   PhoneMissed,
   PhoneOff,
   PhoneOutgoing,
+  Pin,
+  PinOff,
   Plus,
   QrCode,
   Reply,
@@ -75,8 +77,9 @@ import { Avatar } from './Avatar.jsx';
 import { StoriesRail, StoryComposer, StoryReplyCard, StoryViewer, storyIsLive } from './Stories.jsx';
 import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
 import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
+import { filesFromClipboard } from '../clipboardFiles.js';
 import { PinLock } from './PinLock.jsx';
-import { clearTrustedDevice } from '../chatPin.js';
+import { clearTrustedDevice, isTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
 import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
 import { NoteSheet } from './NoteSheet.jsx';
@@ -85,6 +88,8 @@ import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRing
 import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import { missingSavedIds, removeSavedId, savedMessagesFor, toggleSavedId } from '../savedMessages.js';
+import { addRecentReaction, normalizeRecentReactions } from '../recentReactions.js';
+import { sortConversations } from '../conversationSort.js';
 import {
   BuddyQrPanel,
   ContactCard,
@@ -112,6 +117,29 @@ const STUN_FALLBACK = [
   'stun:global.stun.twilio.com:3478',
 ];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const DEFAULT_QUICK_EMOJI = '👍';
+const RECENT_REACTIONS_KEY = 'skychat.recentReactions';
+
+function recentReactionsKey(userId) {
+  return `${RECENT_REACTIONS_KEY}.${userId || 'guest'}`;
+}
+
+function readRecentReactions(userId) {
+  try {
+    const raw = storage.getItem(recentReactionsKey(userId));
+    return normalizeRecentReactions(raw ? JSON.parse(raw) : [], REACTIONS);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentReactions(userId, list) {
+  try {
+    storage.setItem(recentReactionsKey(userId), JSON.stringify(list));
+  } catch {
+    // A full cache must not block reacting.
+  }
+}
 
 function isTestProfile(person) {
   const email = String(person?.email || '').toLowerCase();
@@ -159,7 +187,7 @@ function turnServerList(data) {
 }
 
 function warmTurnServers() {
-  if (!TURN_API) return Promise.resolve();
+  if (!TURN_API) return Promise.resolve(turnUrls().length > 0);
   if (dynamicTurnPromise && Date.now() - dynamicTurnFetchedAt < 12 * 60 * 60 * 1000) {
     return dynamicTurnPromise;
   }
@@ -182,11 +210,13 @@ function warmTurnServers() {
         })
         .filter(Boolean);
       dynamicTurnFetchedAt = Date.now();
+      return turnUrls().length > 0 || dynamicTurnServers.length > 0;
     })
     .catch(() => {
       dynamicTurnServers = [];
       dynamicTurnPromise = null;
       dynamicTurnFetchedAt = 0;
+      return false;
     });
   return dynamicTurnPromise;
 }
@@ -284,14 +314,19 @@ function markCachedUnsent(conversationId, messageId) {
 
 function removeCachedConversation(conversationId) {
   if (!conversationId) return;
+  clearCachedMessages(conversationId);
+  const cached = readCache(CONVERSATION_CACHE);
+  if (Array.isArray(cached)) {
+    writeCache(CONVERSATION_CACHE, cached.filter((conversation) => conversation.id !== conversationId));
+  }
+}
+
+function clearCachedMessages(conversationId) {
+  if (!conversationId) return;
   try {
     storage.removeItem(`${MESSAGE_CACHE_PREFIX}${conversationId}`);
   } catch {
     // Cache cleanup is best effort.
-  }
-  const cached = readCache(CONVERSATION_CACHE);
-  if (Array.isArray(cached)) {
-    writeCache(CONVERSATION_CACHE, cached.filter((conversation) => conversation.id !== conversationId));
   }
 }
 
@@ -369,6 +404,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [editError, setEditError] = useState('');
   const [customReactionOpen, setCustomReactionOpen] = useState(false);
   const [customReactionValue, setCustomReactionValue] = useState('');
+  const [recentReactions, setRecentReactions] = useState(() => readRecentReactions(user.id));
   const [forwarding, setForwarding] = useState(null);
   const [devotionOpen, setDevotionOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
@@ -551,6 +587,22 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const dragHasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
 
+  const clearDragOverlay = () => {
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+  };
+
+  useEffect(() => {
+    window.addEventListener('dragend', clearDragOverlay);
+    window.addEventListener('drop', clearDragOverlay);
+    window.addEventListener('blur', clearDragOverlay);
+    return () => {
+      window.removeEventListener('dragend', clearDragOverlay);
+      window.removeEventListener('drop', clearDragOverlay);
+      window.removeEventListener('blur', clearDragOverlay);
+    };
+  }, []);
+
   const handleDragEnter = (event) => {
     if (!active || !dragHasFiles(event)) return;
     event.preventDefault();
@@ -567,17 +619,21 @@ export function ChatApp({ token, user, onUserChange }) {
   const handleDragLeave = (event) => {
     if (!dragDepthRef.current) return;
     event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (!dragDepthRef.current) setDraggingFiles(false);
+    // relatedTarget is null when the pointer leaves the browser window.
+    if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
+    clearDragOverlay();
+  };
+
+  const addAttachments = (files) => {
+    const next = files.filter(Boolean);
+    if (next.length) setAttachments((current) => [...current, ...next]);
   };
 
   const handleDrop = (event) => {
     event.preventDefault();
-    dragDepthRef.current = 0;
-    setDraggingFiles(false);
+    clearDragOverlay();
     if (!active) return;
-    const files = Array.from(event.dataTransfer?.files || []);
-    if (files.length) setAttachments((current) => [...current, ...files]);
+    addAttachments(Array.from(event.dataTransfer?.files || []));
   };
 
   const removeAttachment = (index) => {
@@ -796,6 +852,24 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const setConversationPinned = async (conversation, pinned = !conversation?.pinned) => {
+    if (!conversation?.id) return;
+    try {
+      const result = await api(`/api/conversations/${conversation.id}/pin`, {
+        method: 'PATCH',
+        body: { pinned },
+      });
+      setConversations((current) => current.map((item) => (
+        item.id === conversation.id ? { ...item, ...result.conversation } : item
+      )));
+      setRowMenu('');
+      setThreadMenuOpen(false);
+      showToast(pinned ? 'Chat pinned to the top.' : 'Chat unpinned.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const openProfileChat = async (personId) => {
     if (!personId) return;
     setBuddyProfileId('');
@@ -1008,12 +1082,18 @@ export function ChatApp({ token, user, onUserChange }) {
   }, []);
 
   useEffect(() => {
+    const lockUnlessTrusted = async () => {
+      if (await isTrustedDevice(user.id)) return;
+      setLocked(true);
+    };
     const onMessage = (event) => {
-      if (event.data?.type === 'skychat:lock' && !pickerGuardActive() && !callRef.current) setLocked(true);
+      if (event.data?.type === 'skychat:lock' && !pickerGuardActive() && !callRef.current) {
+        void lockUnlessTrusted();
+      }
     };
     const onVisibility = () => {
       if (document.hidden) {
-        if (!pickerGuardActive() && !callRef.current) setLocked(true);
+        if (!pickerGuardActive() && !callRef.current) void lockUnlessTrusted();
         return;
       }
       if (pickerOpenRef.current) {
@@ -1040,7 +1120,11 @@ export function ChatApp({ token, user, onUserChange }) {
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
     };
-  }, []);
+  }, [user.id]);
+
+  useEffect(() => {
+    setRecentReactions(readRecentReactions(user.id));
+  }, [user.id]);
 
   useEffect(() => {
     if (!activeId) {
@@ -1134,6 +1218,11 @@ export function ChatApp({ token, user, onUserChange }) {
     socketRef.current = socket;
 
     socket.on('message:new', async (message) => {
+      const conversation = conversationsRef.current.find((item) => item.id === message.conversationId);
+      if (conversation?.clearedAt && message.createdAt
+        && new Date(message.createdAt) <= new Date(conversation.clearedAt)) {
+        return;
+      }
       if (message.senderId !== user.id && message.kind !== 'system' && soundOn
         && !mutedChatsRef.current.includes(message.conversationId)) {
         playChatChime();
@@ -1141,7 +1230,6 @@ export function ChatApp({ token, user, onUserChange }) {
       cacheMessage(message.conversationId, message);
       if (lockedRef.current) return;
       let next = message;
-      const conversation = conversationsRef.current.find((item) => item.id === message.conversationId);
       if (message.encrypted && conversation) {
         next = await decryptMessage(conversation, message, user.id);
       }
@@ -1274,7 +1362,7 @@ export function ChatApp({ token, user, onUserChange }) {
         if (!stream) return;
         void (async () => {
           try {
-            await warmTurnServers().catch(() => {});
+            await prepareCallNetwork();
             const pc = makeGroupPeer(payload.conversationId, remoteId);
             stream.getTracks().forEach((track) => pc.addTrack(track, stream));
             groupAudioSendersRef.current.set(remoteId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
@@ -1284,7 +1372,7 @@ export function ChatApp({ token, user, onUserChange }) {
             for (const candidate of queued.splice(0)) await pc.addIceCandidate(candidate);
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
-            socket.emit('call:answer', {
+            await sendCallSignal('call:answer', {
               conversationId: payload.conversationId,
               to: remoteId,
               sdp: pc.localDescription || answer,
@@ -1377,14 +1465,14 @@ export function ChatApp({ token, user, onUserChange }) {
       if (!stream) return;
       void (async () => {
         try {
-          await warmTurnServers().catch(() => {});
+          await prepareCallNetwork();
           const pc = makeGroupPeer(current.conversationId, joinedId);
           stream.getTracks().forEach((track) => pc.addTrack(track, stream));
           groupAudioSendersRef.current.set(joinedId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
           if (current.video && !stream.getVideoTracks().length) ensureVideoSender(pc);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          socket.emit('call:offer', {
+          await sendCallSignal('call:offer', {
             conversationId: current.conversationId,
             to: joinedId,
             group: true,
@@ -1408,7 +1496,7 @@ export function ChatApp({ token, user, onUserChange }) {
         await pc.setRemoteDescription(payload.sdp);
         const queued = groupPc ? (groupPendingIceRef.current.get(remoteId) || []).splice(0) : pendingIce.current.splice(0);
         for (const candidate of queued) await pc.addIceCandidate(candidate);
-        markCallActive();
+        markCallAnswered(pc);
       } catch (err) {
         showToast(`Call answer failed: ${err.message}`);
       }
@@ -1723,7 +1811,7 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const sendQuickEmoji = async () => {
     if (!active || sending) return;
-    await sendMessage({ body: active.quickEmoji || '❤️', kind: 'text', meta: null });
+    await sendMessage({ body: active.quickEmoji || DEFAULT_QUICK_EMOJI, kind: 'text', meta: null });
   };
 
   const startVoiceRecording = async () => {
@@ -2033,6 +2121,13 @@ export function ChatApp({ token, user, onUserChange }) {
     try {
       const result = await api(`/api/messages/${message.id}/reactions`, { body: { emoji } });
       setMessages((current) => current.map((item) => item.id === message.id ? { ...item, reactions: result.reactions } : item));
+      if (!REACTIONS.includes(emoji)) {
+        setRecentReactions((current) => {
+          const next = addRecentReaction(current, emoji, REACTIONS);
+          writeRecentReactions(user.id, next);
+          return next;
+        });
+      }
       playReactionPop();
     } catch (err) {
       showToast(err.message);
@@ -2436,20 +2531,39 @@ export function ChatApp({ token, user, onUserChange }) {
     }, 1600);
   };
 
-  const markCallActive = () => {
+  const markCallConnected = () => {
     stopRingtone();
     if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
     callTimeoutRef.current = 0;
+    const connectedAt = callRef.current?.connectedAt || Date.now();
     setCall((current) => (current ? {
       ...current,
       status: 'active',
-      connectedAt: current.connectedAt || Date.now(),
+      connectedAt: current.connectedAt || connectedAt,
     } : current));
     callRef.current = callRef.current ? {
       ...callRef.current,
       status: 'active',
-      connectedAt: callRef.current.connectedAt || Date.now(),
+      connectedAt: callRef.current.connectedAt || connectedAt,
     } : callRef.current;
+  };
+
+  const markCallAnswered = (pc = null) => {
+    stopRingtone();
+    if (pc?.connectionState === 'connected') {
+      markCallConnected();
+      return;
+    }
+    if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+    setCall((current) => (current ? { ...current, status: 'connecting' } : current));
+    callRef.current = callRef.current ? { ...callRef.current, status: 'connecting' } : callRef.current;
+    callTimeoutRef.current = window.setTimeout(() => {
+      const current = callRef.current;
+      if (current && !current.connectedAt && current.status !== 'failed') {
+        showToast('The call could not connect. Check your connection and try again.', 7000);
+        cleanupCall(true, 'failed');
+      }
+    }, 20000);
   };
 
   const logCall = async (current, status, duration) => {
@@ -2528,7 +2642,7 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const failCall = (message) => {
     const current = callRef.current;
-    if (!current || current.status === 'active' || current.group) return;
+    if (!current || current.group || current.status === 'failed' || current.connectedAt) return;
     showToast(message, 7000);
     cleanupCall(true, 'failed');
   };
@@ -2563,11 +2677,25 @@ export function ChatApp({ token, user, onUserChange }) {
     pc.onconnectionstatechange = () => {
       if (pcRef.current !== pc) return;
       if (pc.connectionState === 'connected') {
-        markCallActive();
+        markCallConnected();
       } else if (pc.connectionState === 'disconnected') {
-        setCall((current) => (current ? { ...current, status: 'reconnecting' } : current));
+        const current = callRef.current;
+        if (!current?.connectedAt) return;
+        setCall((value) => (value ? { ...value, status: 'reconnecting' } : value));
         callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
+        if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+        callTimeoutRef.current = window.setTimeout(() => {
+          if (pc.connectionState !== 'connected') {
+            showToast('The call was lost. Try calling again.', 7000);
+            cleanupCall(false, 'failed');
+          }
+        }, 15000);
       } else if (pc.connectionState === 'failed') {
+        if (callRef.current?.connectedAt) {
+          showToast('The call was lost. Try calling again.', 7000);
+          cleanupCall(false, 'failed');
+          return;
+        }
         failCall('The call could not connect. Check your connection and try again.');
       }
     };
@@ -2612,7 +2740,7 @@ export function ChatApp({ token, user, onUserChange }) {
     pc.onconnectionstatechange = () => {
       if (groupPcRef.current.get(remoteId) !== pc) return;
       if (pc.connectionState === 'connected') {
-        markCallActive();
+        markCallConnected();
       } else if (pc.connectionState === 'failed') {
         try { pc.close(); } catch { /* best effort */ }
         groupPcRef.current.delete(remoteId);
@@ -2634,20 +2762,23 @@ export function ChatApp({ token, user, onUserChange }) {
     return pc;
   };
 
-  const mediaHelp = (error) => {
+  const mediaHelp = (error, video = true) => {
     const name = String(error?.name || '');
+    const device = video ? 'camera and microphone' : 'microphone';
     if (name === 'NotAllowedError' || name === 'SecurityError') {
       return /Electron/i.test(navigator.userAgent)
-        ? 'Camera permission is blocked. In Windows, open Settings → Privacy & security → Camera and allow desktop apps, then retry the call.'
-        : 'Camera permission is blocked. Allow camera access for SkyChat in your browser or system settings, then retry the call.';
+        ? `${video ? 'Camera or microphone' : 'Microphone'} permission is blocked. In Windows, open Settings → Privacy & security → ${video ? 'Camera' : 'Microphone'} and allow desktop apps, then retry the call.`
+        : `${video ? 'Camera or microphone' : 'Microphone'} permission is blocked. Allow ${device} access for SkyChat in your browser or system settings, then retry the call.`;
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return 'No camera was found. Connect a camera (or use the phone for video) and retry the call.';
+      return video
+        ? 'No camera was found. Connect a camera (or use the phone for video) and retry the call.'
+        : 'No microphone was found. Connect a microphone and retry the call.';
     }
     if (name === 'NotReadableError' || name === 'TrackStartError') {
-      return 'The camera is busy or blocked by another app. Close other camera apps, then retry the call.';
+      return `The ${device} is busy or blocked by another app. Close other apps using it, then retry the call.`;
     }
-    return 'Camera unavailable. Check your camera privacy settings, then retry the call.';
+    return `${video ? 'Camera or microphone' : 'Microphone'} unavailable. Check your browser and system privacy settings, then retry the call.`;
   };
 
   const getMedia = async (video) => {
@@ -2753,6 +2884,26 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const prepareCallNetwork = async () => {
+    const relayReady = await warmTurnServers().catch(() => false);
+    if (relayReady === false) {
+      showToast('The call relay is unavailable right now. The call may not connect on strict mobile networks.', 7000);
+    }
+  };
+
+  const sendCallSignal = async (event, payload) => {
+    if (!socketRef.current) {
+      showToast('SkyChat is still connecting. Try the call again in a moment.', 6000);
+      return false;
+    }
+    const result = await Promise.resolve(socketRef.current.emit(event, payload));
+    if (result === false) {
+      showToast('Could not reach your study buddy. Check your connection and try the call again.', 7000);
+      return false;
+    }
+    return true;
+  };
+
   const startGroupCall = async (video) => {
     if (!active || !activeIsGroup) return;
     if (callRef.current) {
@@ -2773,7 +2924,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(video);
-      await warmTurnServers().catch(() => {});
+      await prepareCallNetwork();
       const callId = crypto.randomUUID?.() || `call-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       callLogDoneRef.current = false;
       setCallState({
@@ -2802,7 +2953,7 @@ export function ChatApp({ token, user, onUserChange }) {
         if (video && !localVideo) ensureVideoSender(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        socketRef.current?.emit('call:offer', {
+        const sent = await sendCallSignal('call:offer', {
           conversationId: active.id,
           to: member.id,
           group: true,
@@ -2812,6 +2963,10 @@ export function ChatApp({ token, user, onUserChange }) {
           sdp: pc.localDescription || offer,
           video: Boolean(video),
         });
+        if (!sent) {
+          cleanupCall(true, 'failed');
+          return;
+        }
       }
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
@@ -2823,7 +2978,7 @@ export function ChatApp({ token, user, onUserChange }) {
       }, 45000);
     } catch (err) {
       cleanupCall(false);
-      showToast(`Could not start the group call: ${err.message}`);
+      showToast(mediaHelp(err, video));
     }
   };
 
@@ -2853,7 +3008,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(video);
-      await warmTurnServers().catch(() => {});
+      await prepareCallNetwork();
       const pc = makePeer(active.id);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
@@ -2879,12 +3034,16 @@ export function ChatApp({ token, user, onUserChange }) {
         connectedAt: null,
       });
       startRingtone('outgoing');
-      socketRef.current?.emit('call:offer', {
+      const sent = await sendCallSignal('call:offer', {
         conversationId: active.id,
         callId,
         sdp: pc.localDescription || offer,
         video: Boolean(video),
       });
+      if (!sent) {
+        cleanupCall(true, 'failed');
+        return;
+      }
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
@@ -2895,7 +3054,7 @@ export function ChatApp({ token, user, onUserChange }) {
       }, 45000);
     } catch (err) {
       cleanupCall(false);
-      showToast(`Could not start the call: ${err.message}`);
+      showToast(mediaHelp(err, video));
     }
   };
 
@@ -2921,7 +3080,7 @@ export function ChatApp({ token, user, onUserChange }) {
     stopRingtone();
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(withVideo);
-      await warmTurnServers().catch(() => {});
+      await prepareCallNetwork();
       const groupCall = Boolean(incoming.group);
       const pc = groupCall
         ? makeGroupPeer(incoming.conversationId, incoming.callerId)
@@ -2938,17 +3097,20 @@ export function ChatApp({ token, user, onUserChange }) {
       for (const candidate of queued) await pc.addIceCandidate(candidate);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      socketRef.current?.emit('call:answer', {
+      const sent = await sendCallSignal('call:answer', {
         conversationId: incoming.conversationId,
         to: incoming.callerId,
         sdp: pc.localDescription || answer,
       });
-      if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
-      callTimeoutRef.current = 0;
+      if (!sent) {
+        cleanupCall(true, 'failed');
+        return;
+      }
+      const alreadyConnected = pc.connectionState === 'connected';
       setCallState({
         ...incoming,
         incoming: false,
-        status: 'active',
+        status: alreadyConnected ? 'active' : 'connecting',
         video: groupCall ? Boolean(incoming.video) : Boolean(withVideo),
         localVideo,
         videoError,
@@ -2956,8 +3118,9 @@ export function ChatApp({ token, user, onUserChange }) {
         localStream: stream,
         remoteStream: groupCall ? null : (callRef.current?.remoteStream || incoming.remoteStream || null),
         remoteStreams: groupCall ? (callRef.current?.remoteStreams || {}) : {},
-        connectedAt: Date.now(),
+        connectedAt: alreadyConnected ? Date.now() : null,
       });
+      markCallAnswered(pc);
       if (groupCall) {
         socketRef.current?.emit('call:joined', {
           conversationId: incoming.conversationId,
@@ -2969,7 +3132,7 @@ export function ChatApp({ token, user, onUserChange }) {
       }
     } catch (err) {
       cleanupCall();
-      showToast(`Could not answer: ${err.message}`);
+      showToast(mediaHelp(err, withVideo));
     }
   };
 
@@ -3227,16 +3390,17 @@ export function ChatApp({ token, user, onUserChange }) {
     if (!target) return;
     try {
       await api(`/api/conversations/${target.id}`, { method: 'DELETE' });
-      removeCachedConversation(target.id);
-      setConversations((current) => current.filter((item) => item.id !== target.id));
-      if (activeId === target.id) {
-        setActiveId('');
-        activeIdRef.current = '';
-        setMessages([]);
-      }
+      clearCachedMessages(target.id);
+      const clearedAt = new Date().toISOString();
+      setConversations((current) => current.map((item) => (
+        item.id === target.id
+          ? { ...item, cleared: true, clearedAt, lastMessage: null }
+          : item
+      )));
+      if (activeId === target.id) setMessages([]);
       setDeleteChatOpen(false);
       setDeleteTarget(null);
-      showToast('Chat deleted.');
+      showToast('Your chat is ready for a fresh start.');
     } catch (err) {
       showToast(err.message);
     }
@@ -3345,7 +3509,9 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const list = useMemo(
-    () => conversations.filter((conversation) => (archivedOpen ? conversation.archived : !conversation.archived)),
+    () => conversations
+      .filter((conversation) => (archivedOpen ? conversation.archived : !conversation.archived))
+      .sort(sortConversations),
     [archivedOpen, conversations]
   );
   const archivedCount = useMemo(() => conversations.filter((conversation) => conversation.archived).length, [conversations]);
@@ -3597,7 +3763,7 @@ export function ChatApp({ token, user, onUserChange }) {
           {list.map((conversation) => (
             <div
               key={conversation.id}
-              className={`conversation-row ${conversation.kind !== 'group' && conversation.peer?.note ? 'has-note' : ''} ${conversation.id === activeId ? 'active' : ''}`}
+              className={`conversation-row ${conversation.kind !== 'group' && conversation.peer?.note ? 'has-note' : ''} ${conversation.id === activeId ? 'active' : ''} ${conversation.pinned ? 'pinned' : ''}`}
             >
               <div className="conversation-open">
                 <div className="conversation-avatar-wrap">
@@ -3647,6 +3813,7 @@ export function ChatApp({ token, user, onUserChange }) {
                         {displayName(conversation)}
                         {conversation.kind === 'group' && <Users size={12} className="conversation-group-mark" />}
                       </strong>
+                      {conversation.pinned && <Pin size={11} className="conversation-pin-mark" aria-label="Pinned" title="Pinned chat" />}
                       <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
                     </span>
                     <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
@@ -3688,25 +3855,31 @@ export function ChatApp({ token, user, onUserChange }) {
                     <button
                       type="button"
                       role="menuitem"
+                      onClick={() => { setRowMenu(''); void setConversationPinned(conversation); }}
+                    >
+                      {conversation.pinned ? <PinOff size={15} /> : <Pin size={15} />}
+                      {conversation.pinned ? 'Unpin' : 'Pin to top'}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
                       onClick={() => { setRowMenu(''); void setConversationArchived(conversation); }}
                     >
                       {conversation.archived ? <MessageSquare size={15} /> : <Archive size={15} />}
                       {conversation.archived ? 'Unarchive' : 'Archive'}
                     </button>
-                    {(!conversation.kind || conversation.kind !== 'group' || conversation.createdBy === user.id) && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="conversation-menu-danger"
-                        onClick={() => {
-                          setRowMenu('');
-                          setDeleteTarget(conversation);
-                          setDeleteChatOpen(true);
-                        }}
-                      >
-                        <Trash2 size={15} /> {conversation.kind === 'group' ? 'Delete group' : 'Delete chat'}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="conversation-menu-danger"
+                      onClick={() => {
+                        setRowMenu('');
+                        setDeleteTarget(conversation);
+                        setDeleteChatOpen(true);
+                      }}
+                    >
+                      <Trash2 size={15} /> {conversation.kind === 'group' ? 'Clear group chat' : 'Clear chat'}
+                    </button>
                   </div>
                 )}
               </div>
@@ -3724,6 +3897,7 @@ export function ChatApp({ token, user, onUserChange }) {
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
+        onDragEnd={clearDragOverlay}
         onDrop={handleDrop}
       >
         {draggingFiles && (
@@ -3820,8 +3994,12 @@ export function ChatApp({ token, user, onUserChange }) {
                     <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setBgOpen(true); }}>
                       <Palette size={16} /> Conversation theme
                     </button>
-                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setQuickEmojiDraft(active.quickEmoji || '❤️'); setQuickEmojiOpen(true); }}>
-                      <SmilePlus size={16} /> Quick emoji <small>{active.quickEmoji || '❤️'}</small>
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setQuickEmojiDraft(active.quickEmoji || DEFAULT_QUICK_EMOJI); setQuickEmojiOpen(true); }}>
+                      <SmilePlus size={16} /> Quick emoji <small>{active.quickEmoji || DEFAULT_QUICK_EMOJI}</small>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => void setConversationPinned(active)}>
+                      {active.pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                      {active.pinned ? 'Unpin chat' : 'Pin chat to top'}
                     </button>
                     <button type="button" role="menuitem" onClick={() => void setConversationArchived(active)}>
                       {active.archived ? <MessageSquare size={16} /> : <Archive size={16} />}
@@ -3855,11 +4033,9 @@ export function ChatApp({ token, user, onUserChange }) {
                         <LogOut size={16} /> Leave group
                       </button>
                     )}
-                    {(!activeIsGroup || active.createdBy === user.id) && (
-                      <button type="button" role="menuitem" className="thread-menu-danger" onClick={() => { setThreadMenuOpen(false); setDeleteTarget(active); setDeleteChatOpen(true); }}>
-                        <Trash2 size={16} /> {activeIsGroup ? 'Delete group' : 'Delete chat'}
-                      </button>
-                    )}
+                    <button type="button" role="menuitem" className="thread-menu-danger" onClick={() => { setThreadMenuOpen(false); setDeleteTarget(active); setDeleteChatOpen(true); }}>
+                      <Trash2 size={16} /> {activeIsGroup ? 'Clear group chat' : 'Clear chat'}
+                    </button>
                   </div>
                 )}
               </div>
@@ -3946,7 +4122,7 @@ export function ChatApp({ token, user, onUserChange }) {
                       {!mine && <Avatar user={activeIsGroup ? (message.sender || activePeerDisplay) : activePeerDisplay} size={28} />}
                       <div className={`bubble-wrap ${mine ? 'mine' : ''}`}>
                         <div
-                          className={`bubble ${mine ? 'mine' : ''} ${callLog ? 'call-bubble' : ''}`}
+                          className={`bubble ${mine ? 'mine' : ''} ${callLog ? 'call-bubble' : ''} ${message.file ? 'has-attachment' : ''}`}
                           onPointerDown={(event) => startLongPress(event, message)}
                           onPointerMove={moveLongPress}
                           onPointerUp={endLongPress}
@@ -4242,6 +4418,12 @@ export function ChatApp({ token, user, onUserChange }) {
                           void sendMessage();
                         }
                       }}
+                      onPaste={(event) => {
+                        const files = filesFromClipboard(event.clipboardData);
+                        if (!files.length) return;
+                        event.preventDefault();
+                        addAttachments(files);
+                      }}
                       placeholder={replyTo ? "Reply…" : "Message"}
                       aria-label="Message"
                       inputMode="text"
@@ -4286,14 +4468,14 @@ export function ChatApp({ token, user, onUserChange }) {
                       else void sendQuickEmoji();
                     }}
                     disabled={sending}
-                    aria-label={draft.trim() || attachments.length ? 'Send' : `Send ${active.quickEmoji || '❤️'}`}
-                    title={draft.trim() || attachments.length ? 'Send' : `Quick emoji: ${active.quickEmoji || '❤️'}`}
+                    aria-label={draft.trim() || attachments.length ? 'Send' : `Send ${active.quickEmoji || DEFAULT_QUICK_EMOJI}`}
+                    title={draft.trim() || attachments.length ? 'Send' : `Quick emoji: ${active.quickEmoji || DEFAULT_QUICK_EMOJI}`}
                   >
                     {sending
                       ? <LoaderCircle size={18} className="spin" />
                       : draft.trim() || attachments.length
                         ? <Send size={18} />
-                        : <span className="quick-emoji-glyph">{active.quickEmoji || '❤️'}</span>}
+                        : <span className="quick-emoji-glyph">{active.quickEmoji || DEFAULT_QUICK_EMOJI}</span>}
                   </button>
                 </>
               )}
@@ -4327,6 +4509,7 @@ export function ChatApp({ token, user, onUserChange }) {
             </div>
             <div className="auth-tabs small-tabs four-tabs">
               <button type="button" className={newChatTab === 'search' ? 'active' : ''} onClick={() => setNewChatTab('search')}><Search size={14} /> Find</button>
+              <button type="button" className={newChatTab === 'buddies' ? 'active' : ''} onClick={() => setNewChatTab('buddies')}><Users size={14} /> Buddies</button>
               <button type="button" className={newChatTab === 'group' ? 'active' : ''} onClick={() => setNewChatTab('group')}><Users size={14} /> Group</button>
               <button type="button" className={newChatTab === 'code' ? 'active' : ''} onClick={() => setNewChatTab('code')}><Copy size={14} /> My code</button>
               <button type="button" className={newChatTab === 'qr' ? 'active' : ''} onClick={() => setNewChatTab('qr')}><QrCode size={14} /> QR code</button>
@@ -4376,6 +4559,30 @@ export function ChatApp({ token, user, onUserChange }) {
                   {groupBusy ? 'Creating group…' : 'Create group'}
                 </button>
               </div>
+            ) : newChatTab === 'buddies' ? (
+              <>
+                <div className="people-list">
+                  {storyBuddies.length === 0 && (
+                    <p className="tiny muted center">No study buddies yet. Find someone by email or add them with a buddy code.</p>
+                  )}
+                  {storyBuddies.map((person) => (
+                    <button
+                      type="button"
+                      key={person.id}
+                      className="person-row"
+                      onClick={() => void addStudyBuddy(person)}
+                    >
+                      <Avatar user={person} size={42} />
+                      <span>
+                        <strong>{person.name}</strong>
+                        <small>{person.email || 'Study buddy'}</small>
+                      </span>
+                      <span className="buddy-add"><MessageSquare size={15} /> Open chat</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="tiny muted center">Clearing a chat removes its messages for you, but your buddy stays here.</p>
+              </>
             ) : newChatTab === 'search' ? (
               <>
                 <label className="search-box">
@@ -4398,8 +4605,7 @@ export function ChatApp({ token, user, onUserChange }) {
                         type="button"
                         key={person.id}
                         className="person-row"
-                        onClick={() => { if (!alreadyBuddy) void addStudyBuddy(person); }}
-                        disabled={alreadyBuddy}
+                        onClick={() => void addStudyBuddy(person)}
                       >
                         <Avatar user={person} size={42} />
                         <span>
@@ -4407,7 +4613,7 @@ export function ChatApp({ token, user, onUserChange }) {
                           <small>{person.email}</small>
                         </span>
                         <span className={`buddy-add${alreadyBuddy ? ' added' : ''}`}>
-                          {alreadyBuddy ? <><Check size={15} /> Study buddy</> : <><UserPlus size={15} /> Add buddy</>}
+                          {alreadyBuddy ? <><MessageSquare size={15} /> Open chat</> : <><UserPlus size={15} /> Add buddy</>}
                         </span>
                       </button>
                     );
@@ -4483,7 +4689,7 @@ export function ChatApp({ token, user, onUserChange }) {
                 autoFocus
               />
               <div className="quick-emoji-choices">
-                {['❤️', '💙', '😂', '🙏', '🔥', '✨', '😊', '💯'].map((emoji) => (
+                {['👍', '❤️', '💙', '😂', '🙏', '🔥', '✨', '😊', '💯'].map((emoji) => (
                   <button type="button" key={emoji} onClick={() => setQuickEmojiDraft(emoji)}>{emoji}</button>
                 ))}
               </div>
@@ -4747,6 +4953,20 @@ export function ChatApp({ token, user, onUserChange }) {
                 <SmilePlus size={20} />
               </button>
             </div>
+            {recentReactions.length > 0 && (
+              <div className="recent-reactions" aria-label="Recent reactions">
+                {recentReactions.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => void reactToMessage(actionMessage, emoji)}
+                    title={`React ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="sheet-actions">
               <button type="button" onClick={() => { setReplyTo(actionMessage); setActionMessage(null); composerRef.current?.focus(); }}><Reply size={17} /> Reply</button>
               {canEditMessage(actionMessage, user.id) && (
@@ -4940,15 +5160,19 @@ export function ChatApp({ token, user, onUserChange }) {
           <div className="modal delete-chat-modal" onMouseDown={(event) => event.stopPropagation()}>
             <div className="modal-head">
               <div>
-                <span className="eyebrow">Delete conversation</span>
-                <h2>Delete chat with {displayName(deleteTarget || active)}?</h2>
+                <span className="eyebrow">Clear conversation</span>
+                <h2>Clear chat with {displayName(deleteTarget || active)}?</h2>
               </div>
               <button type="button" className="icon-btn" onClick={() => { setDeleteChatOpen(false); setDeleteTarget(null); }}><X size={18} /></button>
             </div>
-            <p className="tiny muted">This removes the conversation and all of its messages for both of you. This cannot be undone.</p>
+            <p className="tiny muted">
+              This clears the existing messages from your side only. The chat stays in your list, and {(deleteTarget || active)?.kind === 'group'
+                ? 'the other members keep their full copy.'
+                : `${displayName(deleteTarget || active)} keeps their full copy.`} New messages will appear here again.
+            </p>
             <div className="chat-bg-foot">
               <button type="button" className="btn btn-ghost" onClick={() => { setDeleteChatOpen(false); setDeleteTarget(null); }}>Keep chat</button>
-              <button type="button" className="btn btn-danger" onClick={() => void deleteChat()}><Trash2 size={15} /> Delete chat</button>
+              <button type="button" className="btn btn-danger" onClick={() => void deleteChat()}><Trash2 size={15} /> Clear chat</button>
             </div>
           </div>
         </div>
@@ -5213,6 +5437,29 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
   const sealed = message.meta?.file?.encrypted ? message.meta.file : null;
   const [src, setSrc] = useState(sealed ? '' : fileUrl(file));
   const [problem, setProblem] = useState('');
+  const [refreshAttempted, setRefreshAttempted] = useState(false);
+
+  const refreshFileUrl = async () => {
+    if (sealed || refreshAttempted || !file?.id) return;
+    setRefreshAttempted(true);
+    try {
+      const result = await api(`/api/files/${file.id}`);
+      if (!result?.url) throw new Error('This attachment link expired.');
+      setSrc((current) => result.url === current ? `${result.url}#retry=${Date.now()}` : result.url);
+      setProblem('');
+    } catch (error) {
+      setProblem(error.message || 'This attachment could not be loaded. Ask your buddy to send it again.');
+    }
+  };
+
+  const handleMediaError = () => {
+    if (refreshAttempted) {
+      setProblem('This attachment could not be loaded. Ask your buddy to send it again.');
+      return;
+    }
+    void refreshFileUrl();
+  };
+
   useEffect(() => {
     if (!sealed) return undefined;
     let url = '';
@@ -5243,7 +5490,7 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
           onClick={() => onOpenMedia?.({ type: 'image', src, name: file.name })}
           aria-label={`Open ${file.name}`}
         >
-          <img src={src} alt={file.name} loading="lazy" />
+          <img src={src} alt={file.name} loading="lazy" onError={handleMediaError} />
         </button>
         <button
           type="button"
@@ -5259,7 +5506,7 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
   if (mime.startsWith('video/')) {
     return (
       <div className="attachment-video-wrap">
-        <video className="attachment-video" src={src} controls playsInline preload="metadata" />
+        <video className="attachment-video" src={src} controls playsInline preload="metadata" onError={handleMediaError} />
         <button
           type="button"
           className="media-open"
@@ -5272,7 +5519,7 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
     );
   }
   if (mime.startsWith('audio/')) {
-    return <audio className="attachment-audio" src={src} controls preload="metadata" />;
+    return <audio className="attachment-audio" src={src} controls preload="metadata" onError={handleMediaError} />;
   }
   return (
     <a
@@ -5403,11 +5650,13 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
     ? `On call · ${formatCallDuration(elapsed)}`
     : call.status === 'outgoing'
       ? 'Calling…'
-      : call.status === 'reconnecting'
-        ? 'Reconnecting…'
-        : call.status === 'failed'
-          ? 'Could not connect'
-          : 'Incoming call';
+      : call.status === 'connecting'
+        ? 'Connecting…'
+        : call.status === 'reconnecting'
+          ? 'Reconnecting…'
+          : call.status === 'failed'
+            ? 'Could not connect'
+            : 'Incoming call';
 
   return (
     <div
@@ -5507,11 +5756,13 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
     ? `Incoming ${video ? 'video' : 'voice'} call`
     : call.status === 'outgoing'
       ? 'Calling…'
-      : call.status === 'reconnecting'
-        ? 'Reconnecting…'
-        : call.status === 'failed'
-          ? 'Could not connect'
-          : `Connected · ${formatCallDuration(elapsed)}`;
+      : call.status === 'connecting'
+        ? 'Connecting…'
+        : call.status === 'reconnecting'
+          ? 'Reconnecting…'
+          : call.status === 'failed'
+            ? 'Could not connect'
+            : `Connected · ${formatCallDuration(elapsed)}`;
 
   return (
     <div className="call-scrim">

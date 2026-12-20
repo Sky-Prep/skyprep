@@ -13,6 +13,7 @@ function topicFor(conversationId) {
 export function connectRealtime({ token = '', user = null } = {}) {
   const handlers = new Map();
   const channels = new Map();
+  const channelReady = new Map();
   let client = null;
   let dbChannel = null;
   let me = user?.id || decodeJwt(token)?.sub || '';
@@ -37,29 +38,67 @@ export function connectRealtime({ token = '', user = null } = {}) {
     handlers.get(event).add(handler);
   };
 
+  const dropTopic = (conversationId) => {
+    const channel = channels.get(conversationId);
+    channels.delete(conversationId);
+    channelReady.delete(conversationId);
+    if (channel) {
+      try {
+        client?.removeChannel(channel);
+      } catch {
+        // The channel may already be gone.
+      }
+    }
+  };
+
   const subscribeTopic = (conversationId) => {
-    if (!client || !conversationId || channels.has(conversationId) || closed) return;
+    if (!client || !conversationId || closed) return Promise.resolve('CLOSED');
+    if (channelReady.has(conversationId)) return channelReady.get(conversationId);
     const channel = client.channel(topicFor(conversationId), {
       config: { private: true, broadcast: { self: false } },
     });
     for (const event of ['typing', 'message:deleted', 'call:offer', 'call:answer', 'call:ice', 'call:end', 'call:joined']) {
       channel.on('broadcast', { event }, ({ payload }) => emit(event, payload));
     }
-    channel.subscribe();
+    let resolveReady;
+    const readyPromise = new Promise((resolve) => { resolveReady = resolve; });
+    const timer = setTimeout(() => resolveReady('TIMED_OUT'), 5000);
+    try {
+      channel.subscribe((status) => {
+        if (!['SUBSCRIBED', 'CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) return;
+        clearTimeout(timer);
+        resolveReady(status);
+      });
+    } catch {
+      clearTimeout(timer);
+      resolveReady('CHANNEL_ERROR');
+    }
     channels.set(conversationId, channel);
+    channelReady.set(conversationId, readyPromise);
+    return readyPromise;
   };
 
   const sendBroadcast = async (conversationId, event, payload) => {
-    if (!conversationId || closed) return;
-    try {
-      await ready;
-      subscribeTopic(conversationId);
-      const channel = channels.get(conversationId);
-      if (!channel) return;
-      await channel.send({ type: 'broadcast', event, payload: { ...payload, from: user, user } });
-    } catch {
-      // Typing and call signaling are best-effort.
+    if (!conversationId || closed) return false;
+    const body = { type: 'broadcast', event, payload: { ...payload, from: user, user } };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await ready;
+        const status = await subscribeTopic(conversationId);
+        if (status !== 'SUBSCRIBED') {
+          dropTopic(conversationId);
+          continue;
+        }
+        const channel = channels.get(conversationId);
+        if (!channel) continue;
+        const result = await channel.send(body);
+        if (result === 'ok' || result === undefined) return true;
+        dropTopic(conversationId);
+      } catch {
+        dropTopic(conversationId);
+      }
     }
+    return false;
   };
 
   const emitLater = (fn) => {
@@ -71,15 +110,6 @@ export function connectRealtime({ token = '', user = null } = {}) {
   const init = async () => {
     client = await getRequestClient();
     if (!client || closed) return;
-    const claims = decodeJwt(token);
-    const fresh = !claims?.exp || Number(claims.exp) * 1000 > Date.now() + 30_000;
-    if (token && fresh) {
-      try {
-        client.realtime.setAuth(token);
-      } catch {
-        // A REST-only token still works for Postgres Changes.
-      }
-    }
     const { data: memberships } = await client
       .from('conversation_members')
       .select('conversation_id')
@@ -192,7 +222,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
           pending.push({ event, conversationId: payload.conversationId, payload });
           return;
         }
-        void sendBroadcast(payload.conversationId, event, payload);
+        return sendBroadcast(payload.conversationId, event, payload);
       }
     },
     disconnect() {
@@ -205,6 +235,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
         }
       }
       channels.clear();
+      channelReady.clear();
       if (dbChannel) {
         try {
           client?.removeChannel(dbChannel);
