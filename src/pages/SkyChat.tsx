@@ -338,6 +338,7 @@ export function SkyChat({ active = true }: { active?: boolean }) {
     dockPipRef.current = null;
     setCallPipOpen(false);
     postCall('skychat:call-pip-state', { open: false });
+    postCall('skychat:call-pip-close');
     try { pip?.close(); } catch { /* the window may already be closed */ }
   };
 
