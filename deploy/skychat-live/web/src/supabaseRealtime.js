@@ -40,7 +40,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
     handlers.get(event).add(handler);
   };
 
-  const dropTopic = (conversationId) => {
+  const dropTopic = (conversationId, status = 'CHANNEL_ERROR') => {
     const channel = channels.get(conversationId);
     channels.delete(conversationId);
     channelReady.delete(conversationId);
@@ -51,6 +51,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
         // The channel may already be gone.
       }
     }
+    scheduleResubscribe(conversationId, status);
   };
 
   const scheduleResubscribe = (conversationId, status = 'CHANNEL_ERROR') => {
@@ -79,6 +80,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
     let resolveReady;
     const readyPromise = new Promise((resolve) => { resolveReady = resolve; });
     const finish = (status) => {
+      if (channels.get(conversationId) !== channel) return;
       clearTimeout(timer);
       resolveReady(status);
       if (status === 'SUBSCRIBED') {
@@ -90,8 +92,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
         }
         return;
       }
-      dropTopic(conversationId);
-      scheduleResubscribe(conversationId, status);
+      dropTopic(conversationId, status);
     };
     channels.set(conversationId, channel);
     channelReady.set(conversationId, readyPromise);
