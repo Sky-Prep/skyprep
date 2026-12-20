@@ -122,33 +122,14 @@ export function setRefreshToken(token) {
 }
 
 export async function getRequestClient() {
-  const stored = storage.getItem(TOKEN_KEY) || '';
-  const claims = decodeJwt(stored);
-  const fresh = !claims?.exp || Number(claims.exp) * 1000 > Date.now() + 30_000;
-  if (stored && fresh) {
-    // The accessToken callback keeps Realtime authenticated after the short-lived
-    // JWT expires; a one-off setAuth() token closes private channels at expiry.
-    return createClient(SUPABASE_URL, SUPABASE_KEY, {
-      accessToken: getFreshToken,
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    });
-  }
-  const session = await getSession();
-  if (session) {
-    const supabase = getSupabase();
-    if (supabase) return supabase;
-  }
-  const refresh = storage.getItem(REFRESH_KEY) || '';
-  const supabase = getSupabase();
-  if (refresh && supabase) {
-    const { data, error } = await supabase.auth.refreshSession({ refresh_token: refresh });
-    if (!error && data.session) {
-      setToken(data.session.access_token);
-      setRefreshToken(data.session.refresh_token || refresh);
-      return supabase;
-    }
-  }
-  return null;
+  const token = await getFreshToken();
+  if (!token) return null;
+  // The accessToken callback keeps Realtime authenticated after the short-lived
+  // JWT expires; a one-off setAuth() token closes private channels at expiry.
+  return createClient(SUPABASE_URL, SUPABASE_KEY, {
+    accessToken: getFreshToken,
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
 }
 
 export async function currentUser() {
