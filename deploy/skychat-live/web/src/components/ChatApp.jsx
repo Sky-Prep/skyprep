@@ -43,6 +43,7 @@ import {
   PhoneMissed,
   PhoneOff,
   PhoneOutgoing,
+  PictureInPicture2,
   Pin,
   PinOff,
   Plus,
@@ -513,10 +514,16 @@ export function ChatApp({ token, user, onUserChange }) {
   const answerRetryRef = useRef(0);
   const iceSendQueueRef = useRef(Promise.resolve());
   const iceStatsRef = useRef({});
+  const pipWindowRef = useRef(null);
+  const parentPipOpenRef = useRef(false);
+  const mutedRef = useRef(false);
+  const cameraOffRef = useRef(false);
   const callLogDoneRef = useRef(false);
   const toastTimerRef = useRef(0);
   const lockedRef = useRef(true);
   lockedRef.current = locked;
+  mutedRef.current = muted;
+  cameraOffRef.current = cameraOff;
   const pendingIce = useRef([]);
   useEffect(() => () => {
     if (callRetryRef.current) window.clearInterval(callRetryRef.current);
@@ -3240,7 +3247,8 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const toggleMute = () => {
-    const next = !muted;
+    const next = !mutedRef.current;
+    mutedRef.current = next;
     const track = localStreamRef.current?.getAudioTracks()[0] || null;
     if (track) track.enabled = !next;
     const senders = [audioSenderRef.current, ...groupAudioSendersRef.current.values()].filter(Boolean);
@@ -3253,12 +3261,184 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const toggleCamera = () => {
-    const next = !cameraOff;
+    const next = !cameraOffRef.current;
+    cameraOffRef.current = next;
     localStreamRef.current?.getVideoTracks().forEach((track) => {
       track.enabled = !next;
     });
     setCameraOff(next);
   };
+
+  const syncCallPip = () => {
+    const pip = pipWindowRef.current;
+    if (!pip) return;
+    const doc = pip.document;
+    const current = callRef.current;
+    const mute = doc.getElementById('pip-mute');
+    if (mute) {
+      mute.textContent = mutedRef.current ? 'Unmute' : 'Mute';
+      mute.classList.toggle('off', mutedRef.current);
+    }
+    const camera = doc.getElementById('pip-camera');
+    if (camera) {
+      camera.textContent = cameraOffRef.current ? 'Camera on' : 'Camera off';
+      camera.classList.toggle('off', cameraOffRef.current);
+    }
+    const local = doc.getElementById('pip-local');
+    if (local) local.style.display = cameraOffRef.current ? 'none' : '';
+    const status = doc.getElementById('pip-status');
+    if (status) {
+      status.textContent = current?.status === 'active'
+        ? 'On call'
+        : current?.status === 'connecting'
+          ? 'Connecting…'
+          : 'Calling…';
+    }
+  };
+
+  const closeCallPip = () => {
+    const pip = pipWindowRef.current;
+    pipWindowRef.current = null;
+    if (pip) window.parent.postMessage({ type: 'skychat:call-pip-state', open: false }, '*');
+    try { pip?.close(); } catch { /* the window may already be closed */ }
+  };
+
+  const openCallPip = async () => {
+    const current = callRef.current;
+    if (!current?.video) return;
+    setCallMinimized(true);
+    const api = window.documentPictureInPicture;
+    if (!api) {
+      showToast('Pop-out video needs Chrome or Edge on a computer.', 4500);
+      return;
+    }
+    if (pipWindowRef.current) {
+      pipWindowRef.current.focus?.();
+      return;
+    }
+    let pip;
+    try {
+      pip = await api.requestWindow({ width: 380, height: 280 });
+    } catch {
+      showToast('Could not open the floating video window.', 4000);
+      return;
+    }
+    pipWindowRef.current = pip;
+    const doc = pip.document;
+    doc.title = 'SkyChat call';
+    doc.body.innerHTML = `
+      <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; height: 100%; background: #071e2e; overflow: hidden; }
+        body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #eaf7ff; }
+        .stage { position: relative; width: 100%; height: 100%; background: radial-gradient(circle at 70% 20%, #0d3b56, #071e2e 70%); }
+        #pip-remote { width: 100%; height: 100%; object-fit: cover; display: block; background: #071e2e; position: relative; z-index: 0; }
+        #pip-avatar { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; font-size: 54px; font-weight: 800; color: rgba(234,247,255,.75); background: radial-gradient(circle at 50% 30%, #0d3b56, #071e2e 70%); }
+        #pip-local { position: absolute; right: 10px; bottom: 54px; z-index: 2; width: 31%; aspect-ratio: 3 / 4; object-fit: cover; border: 2px solid rgba(234,247,255,.85); border-radius: 12px; transform: scaleX(-1); background: #0b2e44; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+        .top { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 3; display: flex; align-items: center; gap: 7px; font-size: 12px; text-shadow: 0 1px 4px rgba(0,0,0,.7); pointer-events: none; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(74,222,128,.22); flex: none; }
+        .top strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .top span { color: rgba(234,247,255,.72); font-size: 10.5px; }
+        .actions { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; display: flex; gap: 6px; padding: 6px; border-radius: 14px; background: rgba(3,24,37,.66); backdrop-filter: blur(10px); }
+        .actions button { flex: 1; min-width: 0; height: 32px; border: 0; border-radius: 10px; background: rgba(255,255,255,.13); color: #eaf7ff; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+        .actions button.off { background: rgba(239,68,68,.78); }
+        .actions button.end { background: #ef4444; }
+        .actions button.return { background: rgba(56,189,248,.28); }
+      </style>
+      <div class="stage">
+        <div id="pip-avatar"></div>
+        <video id="pip-remote" autoplay playsinline muted></video>
+        <video id="pip-local" autoplay playsinline muted></video>
+        <div class="top"><span class="dot"></span><strong id="pip-name"></strong><span id="pip-status"></span></div>
+        <div class="actions">
+          <button id="pip-mute" type="button">Mute</button>
+          <button id="pip-camera" type="button">Camera off</button>
+          <button id="pip-return" class="return" type="button">Return</button>
+          <button id="pip-end" class="end" type="button">End</button>
+        </div>
+      </div>`;
+    doc.getElementById('pip-name').textContent = current.peer?.name || 'Someone';
+    const avatar = doc.getElementById('pip-avatar');
+    avatar.textContent = (current.peer?.name || 'S').slice(0, 1).toUpperCase();
+    const remote = doc.getElementById('pip-remote');
+    const local = doc.getElementById('pip-local');
+    const remoteStream = remoteStreamRef.current
+      || current.remoteStream
+      || Object.values(current.remoteStreams || {})[0]
+      || null;
+    const localStream = localStreamRef.current || current.localStream || null;
+    if (remoteStream) {
+      avatar.style.display = 'none';
+      remote.srcObject = remoteStream;
+      void remote.play().catch(() => {});
+    }
+    if (localStream) {
+      local.srcObject = localStream;
+      void local.play().catch(() => {});
+    }
+    doc.getElementById('pip-mute').onclick = () => { toggleMute(); syncCallPip(); };
+    doc.getElementById('pip-camera').onclick = () => { toggleCamera(); syncCallPip(); };
+    doc.getElementById('pip-return').onclick = () => {
+      closeCallPip();
+      setCallMinimized(false);
+      window.focus();
+      window.parent.postMessage({ type: 'skychat:open-call' }, '*');
+    };
+    doc.getElementById('pip-end').onclick = () => {
+      cleanupCall(true, 'hangup');
+      closeCallPip();
+    };
+    pip.addEventListener('pagehide', () => {
+      if (pipWindowRef.current === pip) {
+        pipWindowRef.current = null;
+        window.parent.postMessage({ type: 'skychat:call-pip-state', open: false }, '*');
+      }
+    });
+    window.parent.postMessage({ type: 'skychat:call-pip-state', open: true }, '*');
+    syncCallPip();
+  };
+
+  const minimizeCall = () => {
+    setCallMinimized(true);
+    if (callRef.current?.video && window.documentPictureInPicture && !parentPipOpenRef.current) {
+      void openCallPip();
+    }
+  };
+
+  useEffect(() => {
+    syncCallPip();
+  }, [muted, cameraOff, call?.status]);
+
+  useEffect(() => {
+    const pip = pipWindowRef.current;
+    if (!pip) return;
+    const doc = pip.document;
+    const current = callRef.current;
+    const remote = doc.getElementById('pip-remote');
+    const local = doc.getElementById('pip-local');
+    const remoteStream = remoteStreamRef.current
+      || current?.remoteStream
+      || Object.values(current?.remoteStreams || {})[0]
+      || null;
+    const localStream = localStreamRef.current || current?.localStream || null;
+    if (remote && remoteStream && remote.srcObject !== remoteStream) {
+      remote.srcObject = remoteStream;
+      const avatar = doc.getElementById('pip-avatar');
+      if (avatar) avatar.style.display = 'none';
+      void remote.play().catch(() => {});
+    }
+    if (local && localStream && local.srcObject !== localStream) {
+      local.srcObject = localStream;
+      void local.play().catch(() => {});
+    }
+  }, [call?.remoteStream, call?.status, call?.localVideo]);
+
+  useEffect(() => {
+    if (!call) closeCallPip();
+  }, [call?.status]);
+
+  useEffect(() => () => closeCallPip(), []);
 
   useEffect(() => {
     let live = true;
@@ -3451,10 +3631,23 @@ export function ChatApp({ token, user, onUserChange }) {
         return;
       }
       if (data.type === 'skychat:call-minimize') {
-        setCallMinimized(true);
+        minimizeCall();
+        return;
+      }
+      if (data.type === 'skychat:call-pip') {
+        void openCallPip();
+        return;
+      }
+      if (data.type === 'skychat:call-pip-state') {
+        parentPipOpenRef.current = Boolean(data.open);
+        return;
+      }
+      if (data.type === 'skychat:call-pip-close') {
+        closeCallPip();
         return;
       }
       if (data.type === 'skychat:call-expand') {
+        closeCallPip();
         setCallMinimized(false);
       }
     };
@@ -3652,7 +3845,8 @@ export function ChatApp({ token, user, onUserChange }) {
       onEnd={() => cleanupCall(true, 'hangup')}
       onMute={toggleMute}
       onCamera={toggleCamera}
-      onMinimize={() => setCallMinimized(true)}
+      onMinimize={minimizeCall}
+      onPip={openCallPip}
       cameras={cameras}
       onCameraDevice={switchCamera}
       onScreenShare={toggleScreenShare}
@@ -5023,6 +5217,7 @@ export function ChatApp({ token, user, onUserChange }) {
           onExpand={() => setCallMinimized(false)}
           onMute={toggleMute}
           onCamera={toggleCamera}
+          onPip={openCallPip}
           onEnd={() => cleanupCall(true, 'hangup')}
           remoteVideoRef={remoteVideoRef}
           localVideoRef={localVideoRef}
@@ -5643,7 +5838,7 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
   );
 }
 
-function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, remoteVideoRef, localVideoRef }) {
+function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onPip, onEnd, remoteVideoRef, localVideoRef }) {
   const rootRef = useRef(null);
   const dragRef = useRef(null);
   const remoteAudioRef = useRef(null);
@@ -5781,6 +5976,11 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
         <small>{status}</small>
       </div>
       <div className="call-mini-actions">
+        {call.video && (
+          <button type="button" className="call-mini-btn" onClick={onPip} aria-label="Pop out video">
+            <PictureInPicture2 size={20} />
+          </button>
+        )}
         <button type="button" className="call-mini-btn" onClick={onExpand} aria-label="Expand call"><Maximize2 size={20} /></button>
         <button type="button" className={`call-mini-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label={muted ? 'Unmute' : 'Mute'}>
           {muted ? <MicOff size={20} /> : <Mic size={20} />}
@@ -5796,7 +5996,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
   );
 }
 
-function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, onPip, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
   const incoming = call.status === 'incoming';
   const video = call.video;
   const localVideo = call.localVideo ?? video;
@@ -5974,6 +6174,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
               <button type="button" className={`call-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label="Mute">{muted ? <MicOff size={21} /> : <Mic size={21} />}</button>
               {video && <button type="button" className={`call-btn ${cameraOff ? 'off' : ''}`} onClick={onCamera} aria-label="Camera">{cameraOff ? <VideoOff size={21} /> : <Video size={21} />}</button>}
               <button type="button" className={`call-btn ${screenSharing ? 'off' : ''}`} onClick={onScreenShare} aria-label="Share screen">{screenSharing ? <MonitorOff size={21} /> : <Monitor size={21} />}</button>
+              {video && <button type="button" className="call-btn" onClick={onPip} aria-label="Pop out video"><PictureInPicture2 size={21} /></button>}
               <button type="button" className="call-btn" onClick={onMinimize} aria-label="Minimize call"><Minimize2 size={21} /></button>
               <button type="button" className="call-btn end" onClick={onEnd} aria-label="End call"><PhoneOff size={22} /></button>
             </>
