@@ -1,5 +1,6 @@
 import { parentStorage, storage } from '../storage.js';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { callLogMatches, dedupeCallLogs } from '../callLogs.js';
 import {
   Archive,
   ArrowDown,
@@ -366,17 +367,6 @@ function mergeMessage(list, message) {
   return [...list, message].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 }
 
-function dedupeCallLogs(list) {
-  const seen = new Set();
-  return list.filter((message) => {
-    if (message.kind !== 'call') return true;
-    const callId = message.meta?.call?.callId;
-    if (!callId) return true;
-    if (seen.has(callId)) return false;
-    seen.add(callId);
-    return true;
-  });
-}
 
 export function ChatApp({ token, user, onUserChange }) {
   const embedded = window.parent !== window;
@@ -2667,16 +2657,7 @@ export function ChatApp({ token, user, onUserChange }) {
     await new Promise((resolve) => { window.setTimeout(resolve, 2500); });
     try {
       const result = await api(`/api/conversations/${current.conversationId}/messages`);
-      const callId = current.callId || '';
-      const alreadyLogged = (result?.messages || []).some((message) => {
-        if (message.kind !== 'call') return false;
-        const logged = message.meta?.call;
-        if (!logged) return false;
-        if (callId && logged.callId) return logged.callId === callId;
-        return logged.callerId === current.callerId
-          && logged.type === (current.video ? 'video' : 'voice')
-          && (!current.startedAt || new Date(message.createdAt).getTime() >= current.startedAt - 5000);
-      });
+      const alreadyLogged = (result?.messages || []).some((message) => callLogMatches(message, current));
       if (!alreadyLogged) await insertCallLog(current, status, duration);
     } catch {
       // A call log is useful but must never block hanging up.
