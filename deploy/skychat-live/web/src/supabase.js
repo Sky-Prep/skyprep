@@ -68,17 +68,21 @@ export async function getFreshToken() {
   }
   const supabase = getSupabase();
   if (supabase) {
+    let sessionRefresh = '';
     try {
       const { data } = await supabase.auth.getSession();
-      if (data.session?.access_token) {
-        setToken(data.session.access_token);
-        if (data.session.refresh_token) setRefreshToken(data.session.refresh_token);
-        return data.session.access_token;
+      const sessionToken = data.session?.access_token || '';
+      const sessionClaims = decodeJwt(sessionToken);
+      if (sessionToken && (!sessionClaims?.exp || Number(sessionClaims.exp) * 1000 > Date.now() + 60_000)) {
+        setToken(sessionToken);
+        if (data.session?.refresh_token) setRefreshToken(data.session.refresh_token);
+        return sessionToken;
       }
+      sessionRefresh = data.session?.refresh_token || '';
     } catch {
       // Fall through to the refresh-token path.
     }
-    const refresh = storage.getItem(REFRESH_KEY) || '';
+    const refresh = sessionRefresh || storage.getItem(REFRESH_KEY) || '';
     if (refresh) {
       try {
         const { data, error } = await supabase.auth.refreshSession({ refresh_token: refresh });
