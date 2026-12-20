@@ -3430,9 +3430,10 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     if (local && localStream && local.srcObject !== localStream) {
       local.srcObject = localStream;
+      local.style.display = cameraOff ? 'none' : '';
       void local.play().catch(() => {});
     }
-  }, [call?.remoteStream, call?.status, call?.localVideo]);
+  }, [call?.remoteStream, call?.status, call?.localVideo, cameraOff]);
 
   useEffect(() => {
     if (!call) closeCallPip();
