@@ -253,6 +253,7 @@ function waitForIceGathering(pc, timeout = 2500) {
     };
     pc.addEventListener?.('icegatheringstatechange', onChange);
     const timer = window.setTimeout(finish, timeout);
+    if (pc.iceGatheringState === 'complete') finish();
   });
 }
 
