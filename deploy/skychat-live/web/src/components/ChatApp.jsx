@@ -1492,6 +1492,10 @@ export function ChatApp({ token, user, onUserChange }) {
       const groupPc = remoteId ? groupPcRef.current.get(remoteId) : null;
       const pc = groupPc || pcRef.current;
       if (!pc) return;
+      if (pc.signalingState === 'stable' && pc.remoteDescription) {
+        markCallAnswered(pc);
+        return;
+      }
       try {
         await pc.setRemoteDescription(payload.sdp);
         const queued = groupPc ? (groupPendingIceRef.current.get(remoteId) || []).splice(0) : pendingIce.current.splice(0);
@@ -2550,7 +2554,8 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const markCallAnswered = (pc = null) => {
     stopRingtone();
-    if (pc?.connectionState === 'connected') {
+    if (!callRef.current) return;
+    if (callRef.current.connectedAt || pc?.connectionState === 'connected') {
       markCallConnected();
       return;
     }
