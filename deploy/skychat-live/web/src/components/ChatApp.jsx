@@ -489,11 +489,15 @@ export function ChatApp({ token, user, onUserChange }) {
   const remoteStreamRef = useRef(null);
   const callRef = useRef(null);
   const callTimeoutRef = useRef(0);
+  const callRetryRef = useRef(0);
   const callLogDoneRef = useRef(false);
   const toastTimerRef = useRef(0);
   const lockedRef = useRef(true);
   lockedRef.current = locked;
   const pendingIce = useRef([]);
+  useEffect(() => () => {
+    if (callRetryRef.current) window.clearInterval(callRetryRef.current);
+  }, []);
   const groupPcRef = useRef(new Map());
   const groupPendingIceRef = useRef(new Map());
   const groupAudioSendersRef = useRef(new Map());
@@ -2535,8 +2539,14 @@ export function ChatApp({ token, user, onUserChange }) {
     }, 1600);
   };
 
+  const clearCallRetry = () => {
+    if (callRetryRef.current) window.clearInterval(callRetryRef.current);
+    callRetryRef.current = 0;
+  };
+
   const markCallConnected = () => {
     stopRingtone();
+    clearCallRetry();
     if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
     callTimeoutRef.current = 0;
     const connectedAt = callRef.current?.connectedAt || Date.now();
@@ -2554,6 +2564,7 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const markCallAnswered = (pc = null) => {
     stopRingtone();
+    clearCallRetry();
     if (!callRef.current) return;
     if (callRef.current.connectedAt || pc?.connectionState === 'connected') {
       markCallConnected();
@@ -2599,6 +2610,7 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const cleanupCall = (notify = true, reason = 'hangup', remote = null) => {
     stopRingtone();
+    clearCallRetry();
     setCallMinimized(false);
     const current = callRef.current;
     const duration = remote?.duration != null
@@ -2894,6 +2906,7 @@ export function ChatApp({ token, user, onUserChange }) {
     if (relayReady === false) {
       showToast('The call relay is unavailable right now. The call may not connect on strict mobile networks.', 7000);
     }
+    return relayReady !== false;
   };
 
   const sendCallSignal = async (event, payload) => {
@@ -2929,7 +2942,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(video);
-      await prepareCallNetwork();
+      const relayReady = await prepareCallNetwork();
       const callId = crypto.randomUUID?.() || `call-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       callLogDoneRef.current = false;
       setCallState({
@@ -2942,6 +2955,7 @@ export function ChatApp({ token, user, onUserChange }) {
         localVideo,
         videoError,
         cameraId,
+        relayReady,
         peer: { name: activeDisplayName, avatarUrl: active.photo || '', accent: 'sky' },
         members: (active.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
         conversationId: active.id,
@@ -3013,7 +3027,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(video);
-      await prepareCallNetwork();
+      const relayReady = await prepareCallNetwork();
       const pc = makePeer(active.id);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
@@ -3031,6 +3045,7 @@ export function ChatApp({ token, user, onUserChange }) {
         localVideo,
         videoError,
         cameraId,
+        relayReady,
         peer: activePeerDisplay,
         conversationId: active.id,
         localStream: stream,
@@ -3039,16 +3054,29 @@ export function ChatApp({ token, user, onUserChange }) {
         connectedAt: null,
       });
       startRingtone('outgoing');
-      const sent = await sendCallSignal('call:offer', {
+      const offerPayload = {
         conversationId: active.id,
         callId,
         sdp: pc.localDescription || offer,
         video: Boolean(video),
-      });
+      };
+      const sent = await sendCallSignal('call:offer', offerPayload);
       if (!sent) {
         cleanupCall(true, 'failed');
         return;
       }
+      clearCallRetry();
+      callRetryRef.current = window.setInterval(() => {
+        const current = callRef.current;
+        if (!current || current.callId !== callId || current.connectedAt || current.status !== 'outgoing') {
+          clearCallRetry();
+          return;
+        }
+        void Promise.resolve(socketRef.current?.emit('call:offer', {
+          ...offerPayload,
+          sdp: pcRef.current?.localDescription || offerPayload.sdp,
+        })).catch(() => {});
+      }, 3500);
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
@@ -3085,7 +3113,7 @@ export function ChatApp({ token, user, onUserChange }) {
     stopRingtone();
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(withVideo);
-      await prepareCallNetwork();
+      const relayReady = await prepareCallNetwork();
       const groupCall = Boolean(incoming.group);
       const pc = groupCall
         ? makeGroupPeer(incoming.conversationId, incoming.callerId)
@@ -3120,6 +3148,7 @@ export function ChatApp({ token, user, onUserChange }) {
         localVideo,
         videoError,
         cameraId,
+        relayReady: relayReady && incoming.relayReady !== false,
         localStream: stream,
         remoteStream: groupCall ? null : (callRef.current?.remoteStream || incoming.remoteStream || null),
         remoteStreams: groupCall ? (callRef.current?.remoteStreams || {}) : {},
@@ -5796,6 +5825,9 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
           </div>
           <h2>{call.peer?.name || 'Someone'}</h2>
           <p className="call-status"><span className="call-status-dot" /> {status}</p>
+          {!active && call.relayReady === false && (
+            <p className="call-hint call-relay-hint">Relay unavailable — trying a direct connection.</p>
+          )}
           {!video && active && <div className="call-wave"><i /><i /><i /><i /><i /></div>}
           {active && audioBlocked && (
             <button type="button" className="call-audio-retry" onClick={retryAudio}>

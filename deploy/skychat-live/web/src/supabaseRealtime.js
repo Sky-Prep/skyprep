@@ -14,6 +14,8 @@ export function connectRealtime({ token = '', user = null } = {}) {
   const handlers = new Map();
   const channels = new Map();
   const channelReady = new Map();
+  const resubscribeTimers = new Map();
+  const retryAttempts = new Map();
   let client = null;
   let dbChannel = null;
   let me = user?.id || decodeJwt(token)?.sub || '';
@@ -51,6 +53,20 @@ export function connectRealtime({ token = '', user = null } = {}) {
     }
   };
 
+  const scheduleResubscribe = (conversationId, status = 'CHANNEL_ERROR') => {
+    if (closed || resubscribeTimers.has(conversationId)) return;
+    const attempt = (retryAttempts.get(conversationId) || 0) + 1;
+    retryAttempts.set(conversationId, attempt);
+    const base = status === 'TIMED_OUT' ? 1500 : 3000;
+    const delay = Math.min(30000, base * 2 ** Math.min(attempt - 1, 4));
+    const timer = setTimeout(() => {
+      resubscribeTimers.delete(conversationId);
+      if (closed) return;
+      void subscribeTopic(conversationId).catch(() => {});
+    }, delay);
+    resubscribeTimers.set(conversationId, timer);
+  };
+
   const subscribeTopic = (conversationId) => {
     if (!client || !conversationId || closed) return Promise.resolve('CLOSED');
     if (channelReady.has(conversationId)) return channelReady.get(conversationId);
@@ -62,19 +78,31 @@ export function connectRealtime({ token = '', user = null } = {}) {
     }
     let resolveReady;
     const readyPromise = new Promise((resolve) => { resolveReady = resolve; });
-    const timer = setTimeout(() => resolveReady('TIMED_OUT'), 5000);
-    try {
-      channel.subscribe((status) => {
-        if (!['SUBSCRIBED', 'CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) return;
-        clearTimeout(timer);
-        resolveReady(status);
-      });
-    } catch {
+    const finish = (status) => {
       clearTimeout(timer);
-      resolveReady('CHANNEL_ERROR');
-    }
+      resolveReady(status);
+      if (status === 'SUBSCRIBED') {
+        retryAttempts.delete(conversationId);
+        const pending = resubscribeTimers.get(conversationId);
+        if (pending) {
+          clearTimeout(pending);
+          resubscribeTimers.delete(conversationId);
+        }
+        return;
+      }
+      dropTopic(conversationId);
+      scheduleResubscribe(conversationId, status);
+    };
     channels.set(conversationId, channel);
     channelReady.set(conversationId, readyPromise);
+    const timer = setTimeout(() => finish('TIMED_OUT'), 8000);
+    try {
+      channel.subscribe((status) => {
+        if (['SUBSCRIBED', 'CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) finish(status);
+      });
+    } catch {
+      finish('CHANNEL_ERROR');
+    }
     return readyPromise;
   };
 
@@ -227,6 +255,9 @@ export function connectRealtime({ token = '', user = null } = {}) {
     },
     disconnect() {
       closed = true;
+      for (const timer of resubscribeTimers.values()) clearTimeout(timer);
+      resubscribeTimers.clear();
+      retryAttempts.clear();
       for (const channel of channels.values()) {
         try {
           client?.removeChannel(channel);
