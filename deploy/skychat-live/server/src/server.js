@@ -945,7 +945,7 @@ app.post('/api/conversations/:id/messages', requireUser, upload.single('file'), 
   const { id: conversationId } = req.params;
   if (!isMember(conversationId, req.user.id)) return res.status(403).json({ error: 'Not your conversation.' });
   const body = String(req.body?.body || '').slice(0, 20000);
-  const kind = ['text', 'devotion', 'contact', 'encrypted', 'system'].includes(req.body?.kind) ? req.body.kind : 'text';
+  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice', 'system'].includes(req.body?.kind) ? req.body.kind : 'text';
   const replyToId = String(req.body?.replyToId || '') || null;
   let meta = {};
   try {

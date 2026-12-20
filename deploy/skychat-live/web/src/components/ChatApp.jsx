@@ -366,6 +366,18 @@ function mergeMessage(list, message) {
   return [...list, message].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 }
 
+function dedupeCallLogs(list) {
+  const seen = new Set();
+  return list.filter((message) => {
+    if (message.kind !== 'call') return true;
+    const callId = message.meta?.call?.callId;
+    if (!callId) return true;
+    if (seen.has(callId)) return false;
+    seen.add(callId);
+    return true;
+  });
+}
+
 export function ChatApp({ token, user, onUserChange }) {
   const embedded = window.parent !== window;
   const [conversations, setConversations] = useState([]);
@@ -2618,9 +2630,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }, 20000);
   };
 
-  const logCall = async (current, status, duration) => {
-    if (!current?.conversationId || current.callerId !== user.id || callLogDoneRef.current) return;
-    callLogDoneRef.current = true;
+  const insertCallLog = async (current, status, duration) => {
     const form = new FormData();
     form.append('kind', 'call');
     form.append('meta', JSON.stringify({
@@ -2629,16 +2639,45 @@ export function ChatApp({ token, user, onUserChange }) {
         status,
         duration: Math.max(0, Math.round(Number(duration) || 0)),
         callerId: current.callerId,
+        callId: current.callId || '',
       },
     }));
-    try {
-      const result = await api(`/api/conversations/${current.conversationId}/messages`, { form });
-      if (!result?.message) return;
-      cacheMessage(current.conversationId, result.message);
-      if (activeIdRef.current === current.conversationId) {
-        setMessages((items) => mergeMessage(items, result.message));
+    const result = await api(`/api/conversations/${current.conversationId}/messages`, { form });
+    if (!result?.message) return;
+    cacheMessage(current.conversationId, result.message);
+    if (activeIdRef.current === current.conversationId) {
+      setMessages((items) => mergeMessage(items, result.message));
+    }
+    loadConversations();
+  };
+
+  const logCall = async (current, status, duration) => {
+    if (!current?.conversationId || callLogDoneRef.current) return;
+    callLogDoneRef.current = true;
+    if (current.callerId === user.id) {
+      try {
+        await insertCallLog(current, status, duration);
+      } catch {
+        // A call log is useful but must never block hanging up.
       }
-      loadConversations();
+      return;
+    }
+    // The caller normally writes the shared call log. If their app is older or
+    // the write failed, the callee adds one after giving the caller time to finish.
+    await new Promise((resolve) => { window.setTimeout(resolve, 2500); });
+    try {
+      const result = await api(`/api/conversations/${current.conversationId}/messages`);
+      const callId = current.callId || '';
+      const alreadyLogged = (result?.messages || []).some((message) => {
+        if (message.kind !== 'call') return false;
+        const logged = message.meta?.call;
+        if (!logged) return false;
+        if (callId && logged.callId) return logged.callId === callId;
+        return logged.callerId === current.callerId
+          && logged.type === (current.video ? 'video' : 'voice')
+          && (!current.startedAt || new Date(message.createdAt).getTime() >= current.startedAt - 5000);
+      });
+      if (!alreadyLogged) await insertCallLog(current, status, duration);
     } catch {
       // A call log is useful but must never block hanging up.
     }
@@ -2661,7 +2700,7 @@ export function ChatApp({ token, user, onUserChange }) {
       ? 'declined'
       : reason === 'failed' ? 'failed'
         : duration > 0 ? 'completed' : 'missed';
-    if (current?.callerId === user.id) void logCall(current, status, duration);
+    if (current?.conversationId) void logCall(current, status, duration);
     if (notify && current && socketRef.current) {
       socketRef.current.emit('call:end', {
         conversationId: current.conversationId,
@@ -3823,7 +3862,7 @@ export function ChatApp({ token, user, onUserChange }) {
     return [...people.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
   }, [conversations, user.id]);
   const searchQuery = messageSearch.trim().toLowerCase();
-  const shownMessages = messages.filter((message) => !hiddenIds.includes(message.id));
+  const shownMessages = dedupeCallLogs(messages.filter((message) => !hiddenIds.includes(message.id)));
   const visibleMessages = searchQuery
     ? shownMessages.filter((message) => [
         message.body,
