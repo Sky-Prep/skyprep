@@ -189,7 +189,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (session: SkySession) =
             <div className="onboard-sub">
               {mode === 'login'
                 ? 'Sign in once. SkyPrep and SkyChat will use the same account.'
-                : 'Use the same account for your reviewer and your study-buddy chat. New accounts are invite-only.'}
+                : 'Use the same account for your reviewer and your study-buddy chat. The study group is limited to 10 accounts.'}
             </div>
           </div>
 
@@ -206,7 +206,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (session: SkySession) =
             <span className="google-g">G</span> {googleBusy ? 'Waiting for Google…' : 'Continue with Google'}
           </button>
           <p className="tiny muted" style={{ margin: '-2px 0 0', textAlign: 'center' }}>
-            Use the Google account you were invited with. New sign-ups need owner approval.
+            Use your Google account. Registration closes after 10 accounts.
           </p>
           <div className="auth-divider"><span>or use email</span></div>
 
