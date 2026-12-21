@@ -33,6 +33,7 @@ as $$
     );
 $$;
 
+revoke all on function public.can_view_profile(uuid) from public, anon;
 grant execute on function public.can_view_profile(uuid) to authenticated;
 
 drop policy if exists profiles_read on public.profiles;
@@ -76,6 +77,7 @@ as $$
   limit 1;
 $$;
 
+revoke all on function public.find_buddy_by_email(text) from public, anon;
 grant execute on function public.find_buddy_by_email(text) to authenticated;
 
 
@@ -128,6 +130,9 @@ drop trigger if exists profiles_clear_email on public.profiles;
 create trigger profiles_clear_email
   before insert or update of email on public.profiles
   for each row execute function public.clear_profile_email();
+
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+revoke all on function public.clear_profile_email() from public, anon, authenticated;
 
 update public.profiles set email = null where email is not null;
 
