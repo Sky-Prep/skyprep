@@ -73,7 +73,7 @@ export function devotionOfDay(date = new Date()) {
 }
 
 export function encodeBuddy(user) {
-  const payload = { v: 1, type: 'skychat-buddy', id: user.id, name: user.name, email: user.email, code: user.buddyCode || '' };
+  const payload = { v: 1, type: 'skychat-buddy', id: user.id, name: user.name, code: user.buddyCode || '' };
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   let binary = '';
   bytes.forEach((byte) => {
@@ -271,7 +271,6 @@ export function BuddyQrPanel({ user, onScanned }) {
         <div className="qr-card">
           <QrCode value={code} />
           <strong>{user.name}</strong>
-          <span className="tiny muted">{user.email}</span>
           <p className="tiny muted center">Let your study buddy scan this to start a private chat.</p>
           <button
             type="button"
@@ -438,7 +437,6 @@ export function ContactCard({ contact, mine }) {
       <div>
         <span className="eyebrow">{mine ? 'Your study buddy card' : 'Study buddy'}</span>
         <strong>{contact?.name || 'Study buddy'}</strong>
-        <small>{contact?.email || ''}</small>
         {contact?.code && <small>Code {contact.code}</small>}
       </div>
       <BookOpen size={16} />

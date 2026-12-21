@@ -80,7 +80,6 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
             course: next.course || '',
             note: next.note || '',
             notePrivacy: next.notePrivacy || 'buddies',
-            showEmail: next.showEmail !== false,
             showBio: next.showBio !== false,
             showVerse: next.showVerse !== false,
             showSchool: next.showSchool !== false,
@@ -169,7 +168,6 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
           memoryVerse: form.memoryVerse,
           school: form.school,
           course: form.course,
-          showEmail: form.showEmail,
           showBio: form.showBio,
           showVerse: form.showVerse,
           showSchool: form.showSchool,
@@ -339,7 +337,7 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
                   <div className="profile-section">
                     <span className="eyebrow">What study buddies can see</span>
                     <div className="profile-privacy-grid">
-                      <label className="profile-toggle"><input type="checkbox" {...toggle('showEmail')} /> Email</label>
+                      <span className="profile-hint">Your email stays private and is never shown to other members.</span>
                       <label className="profile-toggle"><input type="checkbox" {...toggle('showBio')} /> About you</label>
                       <label className="profile-toggle"><input type="checkbox" {...toggle('showVerse')} /> Memory verse</label>
                       <label className="profile-toggle"><input type="checkbox" {...toggle('showSchool')} /> School</label>

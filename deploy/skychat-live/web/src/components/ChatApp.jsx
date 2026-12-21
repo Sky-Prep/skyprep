@@ -977,11 +977,28 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const clearLocalChatData = () => {
+    try {
+      const keys = [];
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (key && (key.startsWith('skychat.cache.')
+          || key.startsWith('skychat.chatbg.')
+          || key.startsWith('skychat.saved.')
+          || key.startsWith('skychat.hidden.'))) keys.push(key);
+      }
+      keys.forEach((key) => storage.removeItem(key));
+    } catch {
+      // The reload below still ends the session even if storage is unavailable.
+    }
+  };
+
   const signOut = async () => {
     setSigningOut(true);
     try {
       await clearTrustedDevice(user.id);
       await clearSupabaseSession();
+      clearLocalChatData();
     } finally {
       setToken('');
       if (window.parent !== window) {
@@ -1264,6 +1281,14 @@ export function ChatApp({ token, user, onUserChange }) {
         playChatChime();
       }
       cacheMessage(message.conversationId, message);
+      if (message.kind === 'call' && message.senderId !== user.id) {
+        const activeCall = callRef.current;
+        if (activeCall?.conversationId === message.conversationId && callLogMatches(message, activeCall)) {
+          const call = message.meta?.call || {};
+          const reason = call.status === 'declined' ? 'declined' : 'hangup';
+          cleanupCall(false, reason, { reason, duration: call.duration });
+        }
+      }
       if (lockedRef.current) return;
       let next = message;
       if (message.encrypted && conversation) {
@@ -1566,6 +1591,8 @@ export function ChatApp({ token, user, onUserChange }) {
       }
     });
     socket.on('call:end', (payload) => {
+      const activeCall = callRef.current;
+      if (activeCall && payload?.callId && activeCall.callId && payload.callId !== activeCall.callId) return;
       const remoteId = payload?.from?.id || '';
       if (remoteId && groupPcRef.current.has(remoteId)) {
         const pc = groupPcRef.current.get(remoteId);
@@ -2264,7 +2291,7 @@ export function ChatApp({ token, user, onUserChange }) {
     const text = message.kind === 'devotion'
       ? `${message.meta?.devotion?.title || 'Devotion'}\n${message.meta?.devotion?.ref || ''}\n“${message.meta?.devotion?.text || ''}”\n\n${message.meta?.devotion?.body || ''}`
       : message.kind === 'contact'
-        ? `${message.meta?.contact?.name || 'Study buddy'} — ${message.meta?.contact?.email || ''}`
+        ? `${message.meta?.contact?.name || 'Study buddy'}${message.meta?.contact?.code ? ` — ${message.meta.contact.code}` : ''}`
         : message.body || message.file?.name || '';
     await copyText(text);
     setActionMessage(null);
@@ -2275,7 +2302,7 @@ export function ChatApp({ token, user, onUserChange }) {
     const ok = await sendMessage({
       body: `Shared my study buddy card — ${user.name}`,
       kind: 'contact',
-      meta: { contact: { id: user.id, name: user.name, email: user.email, code: user.buddyCode || '' } },
+      meta: { contact: { id: user.id, name: user.name, code: user.buddyCode || '' } },
     });
     if (ok && close) setContactOpen(false);
   };
@@ -2683,14 +2710,20 @@ export function ChatApp({ token, user, onUserChange }) {
         : duration > 0 ? 'completed' : 'missed';
     if (current?.conversationId) void logCall(current, status, duration);
     if (notify && current && socketRef.current) {
-      socketRef.current.emit('call:end', {
+      const socket = socketRef.current;
+      const payload = {
         conversationId: current.conversationId,
+        callId: current.callId || '',
         reason,
         status,
         callerId: current.callerId,
         video: Boolean(current.video),
         duration,
-      });
+      };
+      for (const delay of [0, 600, 1500]) {
+        if (!delay) socket.emit('call:end', payload);
+        else window.setTimeout(() => socket.emit('call:end', payload), delay);
+      }
     }
     if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
     callTimeoutRef.current = 0;
@@ -2714,6 +2747,29 @@ export function ChatApp({ token, user, onUserChange }) {
     setCameraOff(false);
     setCallMinimized(false);
     setCallState(null);
+  };
+
+  const checkRemoteCallEnded = async (current) => {
+    if (!current?.conversationId) return false;
+    try {
+      const result = await api(`/api/conversations/${current.conversationId}/messages`);
+      const log = (result?.messages || []).find((message) =>
+        message.senderId !== user.id && callLogMatches(message, current));
+      if (!log) return false;
+      const stillCurrent = callRef.current
+        && callRef.current.conversationId === current.conversationId
+        && (current.callId
+          ? callRef.current.callId === current.callId
+          : callRef.current.startedAt === current.startedAt);
+      if (stillCurrent) {
+        const call = log.meta?.call || {};
+        const reason = call.status === 'declined' ? 'declined' : 'hangup';
+        cleanupCall(false, reason, { reason, duration: call.duration });
+      }
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const failCall = (message) => {
@@ -2777,12 +2833,14 @@ export function ChatApp({ token, user, onUserChange }) {
         setCall((value) => (value ? { ...value, status: 'reconnecting' } : value));
         callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
         if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
-        callTimeoutRef.current = window.setTimeout(() => {
+        callTimeoutRef.current = window.setTimeout(async () => {
+          if (pc.connectionState === 'connected') return;
+          if (await checkRemoteCallEnded(current)) return;
           if (pc.connectionState !== 'connected') {
             showToast('The call was lost. Try calling again.', 7000);
             cleanupCall(false, 'failed');
           }
-        }, 15000);
+        }, 6000);
       } else if (pc.connectionState === 'failed') {
         if (callRef.current?.connectedAt) {
           showToast('The call was lost. Try calling again.', 7000);

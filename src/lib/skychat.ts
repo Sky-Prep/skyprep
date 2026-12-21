@@ -1,4 +1,5 @@
-import { getSupabase, tokenClient, tokenUserId, signOutSupabase, setSessionTokens } from './supabase';
+import { decodeJwt, getSupabase, tokenClient, tokenUserId, signOutSupabase, setSessionTokens } from './supabase';
+import { purgeDisposableStorage } from './storageCleanup';
 
 const configured = import.meta.env.VITE_SKYCHAT_URL || '';
 const configuredAuth = import.meta.env.VITE_SKYCHAT_AUTH_URL || '';
@@ -47,7 +48,7 @@ const appAuthBase = (() => {
 export const APP_AUTH_URL = appAuthBase;
 export const GOOGLE_AUTH_URL = `${APP_AUTH_URL}/?auth=google`;
 export const SESSION_KEY = 'skyprep.skychat.session';
-const CHAT_VERSION = '2026-12-18-01';
+const CHAT_VERSION = '2026-12-22-02';
 
 export interface SkyAccount {
   id: string;
@@ -76,9 +77,21 @@ function accountFromProfile(row: Record<string, unknown> | null | undefined): Sk
 }
 
 export function loadSession(): SkySession | null {
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
+    raw = localStorage.getItem(SESSION_KEY);
+  } catch {
+    // Fall through to sessionStorage.
+  }
+  if (!raw) {
+    try {
+      raw = sessionStorage.getItem(SESSION_KEY);
+    } catch {
+      // Storage can be unavailable.
+    }
+  }
+  if (!raw) return null;
+  try {
     const parsed = JSON.parse(raw) as SkySession;
     return parsed?.token && parsed?.user?.id ? parsed : null;
   } catch {
@@ -86,12 +99,71 @@ export function loadSession(): SkySession | null {
   }
 }
 
+function writeSession(target: Storage, raw: string): boolean {
+  try {
+    target.setItem(SESSION_KEY, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function saveSession(session: SkySession) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  const raw = JSON.stringify(session);
+  if (writeSession(localStorage, raw)) {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // No stale fallback to clear.
+    }
+    return;
+  }
+
+  // A full device can reject even a small session. Drop only disposable
+  // caches first, then retry before falling back to per-tab storage.
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // The retry below still handles quota errors.
+  }
+  purgeDisposableStorage(localStorage);
+  if (writeSession(localStorage, raw)) {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // No stale fallback to clear.
+    }
+    return;
+  }
+
+  purgeDisposableStorage(localStorage, true);
+  if (writeSession(localStorage, raw)) {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // No stale fallback to clear.
+    }
+    return;
+  }
+
+  try {
+    sessionStorage.setItem(SESSION_KEY, raw);
+  } catch {
+    // The in-memory session still lets this tab finish signing in.
+  }
 }
 
 export function clearSession() {
-  localStorage.removeItem(SESSION_KEY);
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Storage can be unavailable; the in-memory session is still cleared.
+  }
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Storage can be unavailable; the in-memory session is still cleared.
+  }
   try {
     localStorage.removeItem('skyprep.supabase');
     localStorage.removeItem('skyprep.supabase-code-verifier');
@@ -146,6 +218,7 @@ async function profileForToken(token: string): Promise<SkyAccount> {
   }
   const account = accountFromProfile(data);
   if (!account) throw new Error('Your profile is not ready yet. Try again in a moment.');
+  account.email = String(decodeJwt(token)?.email || '');
   return account;
 }
 

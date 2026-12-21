@@ -2,6 +2,7 @@ import { currentUser, getRequestClient } from './supabase.js';
 import { deleteR2, signR2, uploadR2 } from './r2.js';
 
 const URL_CACHE = new Map();
+const DEFAULT_QUICK_EMOJI = '👍';
 
 function fail(message, status = 400) {
   const error = new Error(message);
@@ -45,7 +46,7 @@ function profile(row, viewerId = '') {
   return {
     id: row.id,
     name: row.name || '',
-    email: visible(row.show_email) ? row.email || '' : '',
+    email: own ? row.email || '' : '',
     avatarUrl: row.avatar_url || '',
     accent: row.accent || 'sky',
     buddyCode: row.buddy_code || '',
@@ -60,7 +61,7 @@ function profile(row, viewerId = '') {
     noteExpiresAt: noteVisible ? row.note_expires_at || null : null,
     notePrivacy: row.note_privacy === 'private' ? 'private' : 'buddies',
     lastSeenAt: row.last_seen_at || null,
-    showEmail: row.show_email !== false,
+    showEmail: own && row.show_email !== false,
     showBio: row.show_bio !== false,
     showVerse: row.show_verse !== false,
     showSchool: row.show_school !== false,
@@ -361,8 +362,8 @@ export async function fetchStoryById(id) {
 async function conversationSummaries(client, onlyId = '') {
   const me = await uidOrThrow();
   const memberSelects = [
-    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at, nickname)',
-    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at)',
+    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at, pinned_at, nickname, deleted_at)',
+    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at, pinned_at, nickname)',
     'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)',
   ];
   let data = [];
@@ -393,12 +394,15 @@ async function conversationSummaries(client, onlyId = '') {
   for (const row of data || []) {
     const members = row.conversation_members || [];
     const meMember = members.find((member) => member.user_id === me) || null;
+    const clearedAt = meMember?.deleted_at || null;
     const isGroup = row.kind === 'group' || members.length > 2;
     const peerMember = !isGroup ? members.find((member) => member.user_id !== me) || members[0] || null : null;
-    const { data: lastRows, error: lastError } = await client
+    let lastQuery = client
       .from('messages')
       .select('*')
-      .eq('conversation_id', row.id)
+      .eq('conversation_id', row.id);
+    if (clearedAt) lastQuery = lastQuery.gt('created_at', clearedAt);
+    const { data: lastRows, error: lastError } = await lastQuery
       .order('created_at', { ascending: false })
       .limit(1);
     if (lastError) throw new Error(lastError.message);
@@ -407,9 +411,11 @@ async function conversationSummaries(client, onlyId = '') {
     result.push({
       id: row.id,
       kind: isGroup ? 'group' : 'direct',
+      cleared: Boolean(clearedAt),
+      clearedAt,
       name: row.name || '',
       photo: row.photo || '',
-      quickEmoji: row.quick_emoji || '❤️',
+      quickEmoji: row.quick_emoji || DEFAULT_QUICK_EMOJI,
       createdBy: row.created_by || null,
       updatedAt: row.updated_at,
       myNickname: String(meMember?.nickname || '').trim(),
@@ -432,6 +438,8 @@ async function conversationSummaries(client, onlyId = '') {
       blockedMe: peerMember ? blockedMe.has(peerMember.user_id) : false,
       archived: Boolean(meMember?.archived_at),
       archivedAt: meMember?.archived_at || null,
+      pinned: Boolean(meMember?.pinned_at),
+      pinnedAt: meMember?.pinned_at || null,
       theme: row.theme || null,
       lastMessage: last,
     });
@@ -571,12 +579,14 @@ async function apiMe(method, body) {
     if (!Object.keys(patch).length) fail('Nothing to update.');
     const { data, error } = await client.from('profiles').update(patch).eq('id', me).select('*').single();
     if (error) throw new Error(error.message);
-    return { user: profile(data, me) };
+    const authUser = await currentUser();
+    return { user: { ...profile(data, me), email: authUser?.email || '' } };
   }
   const { data, error } = await client.from('profiles').select('*').eq('id', me).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) fail('Profile not found. Sign in again.', 401);
-  return { user: profile(data, me) };
+  const authUser = await currentUser();
+  return { user: { ...profile(data, me), email: authUser?.email || '' } };
 }
 
 async function profileNoteReactions(client, ownerId, me) {
@@ -627,6 +637,10 @@ async function apiUserProfile(id) {
     if (!shared) fail('You can only view profiles of your study buddies.', 403);
   }
   const result = profile(data, me);
+  if (data.id === me) {
+    const authUser = await currentUser();
+    result.email = authUser?.email || '';
+  }
   const canSeeNote = Boolean(result.note);
   if (canSeeNote) {
     const [reactions, replies] = await Promise.all([
@@ -711,9 +725,7 @@ async function apiProfileNoteReply(id, body) {
 }
 
 function isTestProfile(row) {
-  const email = String(row?.email || '').toLowerCase();
-  const name = String(row?.name || '').toLowerCase();
-  return email.startsWith('skyprep.test') || email.startsWith('skyprep_test') || name.includes('skyprep test');
+  return String(row?.name || '').toLowerCase().includes('skyprep test');
 }
 
 async function apiUsers(query) {
@@ -721,13 +733,11 @@ async function apiUsers(query) {
   const me = await uidOrThrow();
   const q = String(query.get('q') || '').trim().toLowerCase().slice(0, 254);
   if (!q || !q.includes('@')) return { users: [] };
-  const { data, error } = await client
-    .from('profiles')
-    .select('*')
-    .neq('id', me)
-    .ilike('email', q)
-    .limit(1);
-  if (error) throw new Error(error.message);
+  const { data, error } = await client.rpc('find_buddy_by_email', { search_email: q });
+  if (error) {
+    if (/could not find the function|schema cache|does not exist/i.test(error.message)) return { users: [] };
+    throw new Error(error.message);
+  }
   return { users: (data || []).filter((row) => !isTestProfile(row)).map((row) => profile(row, me)) };
 }
 
@@ -1024,6 +1034,21 @@ async function apiConversationArchive(id, body) {
   return { conversation: conversations[0] };
 }
 
+async function apiConversationPin(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const pinned = body?.pinned !== false;
+  const { error } = await client
+    .from('conversation_members')
+    .update({ pinned_at: pinned ? new Date().toISOString() : null })
+    .eq('conversation_id', id)
+    .eq('user_id', me);
+  if (error) throw new Error(error.message);
+  const conversations = await conversationSummaries(client, id);
+  if (!conversations[0]) fail('That conversation was not found.', 404);
+  return { conversation: conversations[0] };
+}
+
 async function apiBlocks(method, userId) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
@@ -1107,10 +1132,24 @@ async function apiMessages(method, conversationId, form) {
   const me = await uidOrThrow();
   if (method === 'GET') {
     try { await client.rpc('mark_conversation_read', { cid: conversationId }); } catch { /* read receipts are best effort */ }
-    const { data, error } = await client
+    let clearedAt = null;
+    try {
+      const { data: membership } = await client
+        .from('conversation_members')
+        .select('deleted_at')
+        .eq('conversation_id', conversationId)
+        .eq('user_id', me)
+        .maybeSingle();
+      clearedAt = membership?.deleted_at || null;
+    } catch {
+      // Older schema: no per-user cutoff yet.
+    }
+    let query = client
       .from('messages')
       .select('*')
-      .eq('conversation_id', conversationId)
+      .eq('conversation_id', conversationId);
+    if (clearedAt) query = query.gt('created_at', clearedAt);
+    const { data, error } = await query
       .order('created_at', { ascending: false })
       .limit(500);
     if (error) throw new Error(error.message);
@@ -1360,6 +1399,8 @@ export async function supabaseApi(path, options = {}) {
   if (match && method === 'POST') return apiConversationLeave(match[1]);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/archive$/);
   if (match && method === 'PATCH') return apiConversationArchive(match[1], body);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/pin$/);
+  if (match && method === 'PATCH') return apiConversationPin(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/nicknames$/);
   if (match && method === 'PUT') return apiConversationNicknames(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
@@ -1369,22 +1410,21 @@ export async function supabaseApi(path, options = {}) {
   if (match && method === 'DELETE') {
     const client = await clientOrThrow();
     const me = await uidOrThrow();
-    const { data: rows } = await client.from('messages').select('file_id').eq('conversation_id', match[1]).not('file_id', 'is', null);
-    const fileIds = [...new Set((rows || []).map((row) => row.file_id).filter(Boolean))];
-    for (const fileId of fileIds) {
-      const { data: file } = await client.from('files').select('*').eq('id', fileId).maybeSingle();
-      if (!file || file.owner_id !== me) continue;
-      const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', fileId);
-      if (count && count > 1) continue;
-      try {
-        await removeStoredFile(client, file);
-        await client.from('files').delete().eq('id', fileId);
-      } catch {
-        // Leave the file row if storage cleanup fails.
-      }
+    const { error: clearError } = await client.rpc('clear_conversation', { cid: match[1] });
+    if (clearError && !/could not find the function|schema cache|does not exist/i.test(clearError.message)) {
+      throw new Error(clearError.message);
     }
-    const { error } = await client.from('conversations').delete().eq('id', match[1]);
-    if (error) throw new Error(error.message);
+    if (clearError) {
+      const { data, error } = await client
+        .from('conversation_members')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('conversation_id', match[1])
+        .eq('user_id', me)
+        .select('user_id')
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) fail('That conversation was not found.', 404);
+    }
     return { ok: true };
   }
   match = pathname.match(/^\/api\/messages\/([^/]+)\/reactions$/);
