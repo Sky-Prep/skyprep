@@ -2866,6 +2866,30 @@ export function ChatApp({ token, user, onUserChange }) {
     return iceSendQueueRef.current;
   };
 
+  const restartDirectIce = async (pc, conversationId) => {
+    const current = callRef.current;
+    if (!current || current.group || current.connectedAt) return false;
+    if (pc.signalingState !== 'stable' || !pc.remoteDescription) return false;
+    const offer = await pc.createOffer({ iceRestart: true });
+    await pc.setLocalDescription(offer);
+    const sent = await sendCallSignal('call:offer', {
+      conversationId,
+      callId: current.callId || '',
+      sdp: pc.localDescription || offer,
+      video: Boolean(current.video),
+      renegotiate: true,
+    });
+    if (!sent) return false;
+    if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+    callTimeoutRef.current = window.setTimeout(() => {
+      if (pc.connectionState !== 'connected') {
+        showToast('The call could not connect. Try again, or switch one device to Wi-Fi if this repeats.', 8000);
+        cleanupCall(true, 'failed');
+      }
+    }, 20000);
+    return true;
+  };
+
   const makePeer = (conversationId) => {
     void warmTurnServers();
     const pc = new RTCPeerConnection(rtcConfiguration());
@@ -2914,6 +2938,15 @@ export function ChatApp({ token, user, onUserChange }) {
         if (callRef.current?.connectedAt) {
           showToast('The call was lost. Try calling again.', 7000);
           cleanupCall(false, 'failed');
+          return;
+        }
+        if (!pc.__skychatIceRestarted) {
+          pc.__skychatIceRestarted = true;
+          void restartDirectIce(pc, conversationId)
+            .then((restarted) => {
+              if (!restarted) failCall('The call could not connect. Try again, or switch one device to Wi-Fi if this repeats.');
+            })
+            .catch(() => failCall('The call could not connect. Try again, or switch one device to Wi-Fi if this repeats.'));
           return;
         }
         failCall('The call could not connect. Try again, or switch one device to Wi-Fi if this repeats.');
