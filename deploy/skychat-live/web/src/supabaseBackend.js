@@ -624,7 +624,7 @@ async function apiMe(method, body, query = new URLSearchParams()) {
       if (body?.[key] !== undefined) patch[column] = body[key] === true || body[key] === 'true';
     }
     if (!Object.keys(patch).length) fail('Nothing to update.');
-    const { data, error } = await client.from('profiles').update(patch).eq('id', me).select(PROFILE_CARD_COLUMNS).single();
+    const { data, error } = await client.from('profiles').update(patch).eq('id', me).select('*').single();
     if (error) throw new Error(error.message);
     const authUser = await currentUser();
     return { user: { ...profile(data, me), email: authUser?.email || '' } };
