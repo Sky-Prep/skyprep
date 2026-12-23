@@ -8,6 +8,7 @@ import { preparePhotoPair } from './components/ChatBackground.jsx';
 import { applyAppTheme, readAppTheme } from './themes.js';
 
 const USER_CACHE = 'skychat.cache.user';
+const MEDIA_MIGRATION = 'skychat.media.migrated.v1';
 
 function readSkyPrepSession() {
   try {
@@ -250,6 +251,8 @@ export function App() {
 
   useEffect(() => {
     if (!token) return undefined;
+    const migrationKey = `${MEDIA_MIGRATION}:${readCachedUser(token)?.id || token.slice(-16)}`;
+    if (storage.getItem(migrationKey) === '1') return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -276,6 +279,7 @@ export function App() {
         if (!cancelled && Object.keys(patch).length) {
           await api('/api/me', { method: 'PATCH', body: patch });
         }
+        if (!cancelled) storage.setItem(migrationKey, '1');
       } catch {
         // Media migration is best-effort; the app still works with initials.
       }
