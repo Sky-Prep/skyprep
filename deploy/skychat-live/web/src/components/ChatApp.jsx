@@ -1221,6 +1221,22 @@ export function ChatApp({ token, user, onUserChange }) {
       .then(async (result) => {
         const conversation = result.conversation;
         if (!conversation || cancelled) return;
+        if (conversation.photo?.startsWith('data:image/')
+          && (!conversation.photoThumb || conversation.photo.length > 300_000)) {
+          try {
+            const pair = await preparePhotoPair(conversation.photo, {
+              max: 512, thumbMax: 96, quality: 0.8, thumbQuality: 0.7,
+            });
+            await api(`/api/conversations/${activeId}`, {
+              method: 'PATCH',
+              body: { photo: pair.url, photoThumb: pair.thumb },
+            });
+            conversation.photo = pair.url;
+            conversation.photoThumb = pair.thumb;
+          } catch {
+            // Keep the original group photo if the one-time resize fails.
+          }
+        }
         const theme = conversation.theme;
         if (theme?.photo?.startsWith('data:image/') && theme.photo.length > 500_000) {
           try {
