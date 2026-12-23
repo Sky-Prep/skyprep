@@ -277,7 +277,8 @@ export function App() {
           patch.coverThumb = pair.thumb;
         }
         if (!cancelled && Object.keys(patch).length) {
-          await api('/api/me', { method: 'PATCH', body: patch });
+          const saved = await api('/api/me', { method: 'PATCH', body: patch });
+          if (!cancelled && saved?.user) setUser(saved.user);
         }
         if (!cancelled) storage.setItem(migrationKey, '1');
       } catch {
