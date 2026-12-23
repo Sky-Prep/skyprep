@@ -8,9 +8,11 @@ import {
   Lock,
   Mail,
   MessageCircle,
+  MoreVertical,
   Save,
   School,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api.js';
@@ -54,9 +56,11 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
+  const [coverMenuOpen, setCoverMenuOpen] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   usePresenceClock();
   const coverRef = useRef(null);
+  const coverMenuRef = useRef(null);
   const avatarRef = useRef(null);
   const isMe = userId === me.id || profile?.isMe === true;
 
@@ -98,10 +102,26 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
   }, [isMe, userId]);
 
   useEffect(() => {
-    const closeOnEscape = (event) => { if (event.key === 'Escape') onClose(); };
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      if (coverMenuOpen) {
+        setCoverMenuOpen(false);
+        return;
+      }
+      onClose();
+    };
     document.addEventListener('keydown', closeOnEscape);
     return () => document.removeEventListener('keydown', closeOnEscape);
-  }, [onClose]);
+  }, [coverMenuOpen, onClose]);
+
+  useEffect(() => {
+    if (!coverMenuOpen) return;
+    const closeOnOutsideClick = (event) => {
+      if (!coverMenuRef.current?.contains(event.target)) setCoverMenuOpen(false);
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, [coverMenuOpen]);
 
   const field = (key) => ({
     value: form?.[key] || '',
@@ -216,25 +236,47 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
                     void uploadCover(file);
                   }}
                 />
-                <button
-                  type="button"
-                  className="profile-cover-edit"
-                  onClick={() => coverRef.current?.click()}
-                  disabled={coverBusy}
-                >
-                  {coverBusy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}
-                  {coverBusy ? 'Preparing…' : cover ? 'Change cover' : 'Add cover photo'}
-                </button>
-                {cover && (
+                <div className="profile-cover-menu-wrap" ref={coverMenuRef}>
                   <button
                     type="button"
-                    className="profile-cover-remove"
-                    onClick={() => setForm((current) => ({ ...current, coverUrl: '', coverThumb: '' }))}
-                    aria-label="Remove cover photo"
+                    className="profile-cover-menu-trigger"
+                    onClick={() => setCoverMenuOpen((open) => !open)}
+                    aria-label="Cover photo options"
+                    aria-haspopup="menu"
+                    aria-expanded={coverMenuOpen}
                   >
-                    <X size={14} />
+                    <MoreVertical size={16} />
                   </button>
-                )}
+                  {coverMenuOpen && (
+                    <div className="profile-cover-menu" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={coverBusy}
+                        onClick={() => {
+                          setCoverMenuOpen(false);
+                          coverRef.current?.click();
+                        }}
+                      >
+                        {coverBusy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}
+                        {coverBusy ? 'Preparing…' : cover ? 'Change cover photo' : 'Add cover photo'}
+                      </button>
+                      {cover && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="profile-cover-menu-danger"
+                          onClick={() => {
+                            setCoverMenuOpen(false);
+                            setForm((current) => ({ ...current, coverUrl: '', coverThumb: '' }));
+                          }}
+                        >
+                          <Trash2 size={14} /> Remove cover photo
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </>
             )}
             <button type="button" className="profile-close" onClick={onClose} aria-label="Close profile">
@@ -329,10 +371,6 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
                       <button type="button" className="btn btn-ghost profile-photo-button" onClick={() => avatarRef.current?.click()} disabled={avatarBusy}>
                         {avatarBusy ? <LoaderCircle size={14} className="spin" /> : <Camera size={14} />}
                         {avatarBusy ? 'Preparing…' : 'Change profile picture'}
-                      </button>
-                      <button type="button" className="btn btn-ghost profile-photo-button" onClick={() => coverRef.current?.click()} disabled={coverBusy}>
-                        {coverBusy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}
-                        {coverBusy ? 'Preparing…' : cover ? 'Change cover photo' : 'Add cover photo'}
                       </button>
                     </div>
                     <p className="profile-hint">Photos, about you, and your verse are saved when you tap Save changes below.</p>
