@@ -188,38 +188,51 @@ function turnServerList(data) {
   return [];
 }
 
+function withTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => { window.clearTimeout(timer); resolve(value); },
+      (error) => { window.clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
 function warmTurnServers() {
   if (!TURN_API) return Promise.resolve(turnUrls().length > 0);
-  if (dynamicTurnPromise && Date.now() - dynamicTurnFetchedAt < 12 * 60 * 60 * 1000) {
+  if (dynamicTurnPromise && (!dynamicTurnFetchedAt || Date.now() - dynamicTurnFetchedAt < 12 * 60 * 60 * 1000)) {
     return dynamicTurnPromise;
   }
-  dynamicTurnPromise = getAccessToken()
-    .catch(() => '')
-    .then((token) => fetch(TURN_API, {
-      cache: 'no-store',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    }))
-    .then((response) => {
-      if (!response.ok) throw new Error(`TURN credentials failed: ${response.status}`);
-      return response.json();
-    })
-    .then((data) => {
-      dynamicTurnServers = turnServerList(data)
-        .map((server) => {
-          const urls = (Array.isArray(server?.urls) ? server.urls : [server?.urls])
-            .filter((url) => /^turns?:/i.test(String(url || '')));
-          return urls.length ? { urls, username: server.username, credential: server.credential } : null;
-        })
-        .filter(Boolean);
-      dynamicTurnFetchedAt = Date.now();
-      return turnUrls().length > 0 || dynamicTurnServers.length > 0;
-    })
-    .catch(() => {
-      dynamicTurnServers = [];
-      dynamicTurnPromise = null;
-      dynamicTurnFetchedAt = 0;
-      return false;
-    });
+  dynamicTurnPromise = withTimeout(
+    getAccessToken()
+      .catch(() => '')
+      .then((token) => fetch(TURN_API, {
+        cache: 'no-store',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }))
+      .then((response) => {
+        if (!response.ok) throw new Error(`TURN credentials failed: ${response.status}`);
+        return response.json();
+      })
+      .then((data) => {
+        dynamicTurnServers = turnServerList(data)
+          .map((server) => {
+            const urls = (Array.isArray(server?.urls) ? server.urls : [server?.urls])
+              .filter((url) => /^turns?:/i.test(String(url || '')));
+            return urls.length ? { urls, username: server.username, credential: server.credential } : null;
+          })
+          .filter(Boolean);
+        dynamicTurnFetchedAt = dynamicTurnServers.length ? Date.now() : 0;
+        return turnUrls().length > 0 || dynamicTurnServers.length > 0;
+      }),
+    7000,
+    'TURN credentials timed out',
+  ).catch(() => {
+    dynamicTurnServers = [];
+    dynamicTurnPromise = null;
+    dynamicTurnFetchedAt = 0;
+    return false;
+  });
   return dynamicTurnPromise;
 }
 
@@ -3102,7 +3115,11 @@ export function ChatApp({ token, user, onUserChange }) {
       showToast('SkyChat is still connecting. Try the call again in a moment.', 6000);
       return false;
     }
-    const result = await Promise.resolve(socketRef.current.emit(event, payload));
+    const result = await withTimeout(
+      Promise.resolve(socketRef.current.emit(event, payload)),
+      9000,
+      'Call signal timed out',
+    ).catch(() => false);
     if (result === false) {
       showToast('Could not reach your study buddy. Check your connection and try the call again.', 7000);
       return false;

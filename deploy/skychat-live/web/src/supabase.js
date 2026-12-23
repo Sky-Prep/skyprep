@@ -8,6 +8,7 @@ export const REFRESH_KEY = 'skychat.refresh';
 
 let client = null;
 let cacheKey = '';
+let refreshPromise = null;
 
 export function supabaseConfigured() {
   return Boolean(SUPABASE_URL && SUPABASE_KEY);
@@ -85,7 +86,9 @@ export async function getFreshToken() {
     const refresh = sessionRefresh || storage.getItem(REFRESH_KEY) || '';
     if (refresh) {
       try {
-        const { data, error } = await supabase.auth.refreshSession({ refresh_token: refresh });
+        refreshPromise ||= supabase.auth.refreshSession({ refresh_token: refresh })
+          .finally(() => { refreshPromise = null; });
+        const { data, error } = await refreshPromise;
         if (!error && data.session?.access_token) {
           setToken(data.session.access_token);
           setRefreshToken(data.session.refresh_token || refresh);
