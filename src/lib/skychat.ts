@@ -210,7 +210,7 @@ async function profileForToken(token: string): Promise<SkyAccount> {
   if (!client) throw new Error('Supabase is not configured.');
   const id = tokenUserId(token);
   if (!id) throw new Error('Sign in again.');
-  const { data, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  const { data, error } = await client.from('profiles').select('id,name,buddy_code,avatar_url:avatar_card').eq('id', id).maybeSingle();
   if (error) {
     const failure = new Error(error.message) as Error & { status?: number };
     failure.status = (error as { status?: number }).status || 401;

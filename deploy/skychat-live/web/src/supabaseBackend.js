@@ -3,6 +3,31 @@ import { deleteR2, signR2, uploadR2 } from './r2.js';
 
 const URL_CACHE = new Map();
 const DEFAULT_QUICK_EMOJI = '👍';
+const PROFILE_CARD_COLUMNS = [
+  'id',
+  'name',
+  'avatar_url:avatar_card',
+  'avatar_thumb',
+  'accent',
+  'buddy_code',
+  'public_jwk',
+  'created_at',
+  'cover_url:cover_card',
+  'cover_thumb',
+  'bio',
+  'show_bio',
+  'memory_verse',
+  'show_verse',
+  'school',
+  'show_school',
+  'course',
+  'show_course',
+  'note',
+  'note_expires_at',
+  'note_privacy',
+  'last_seen_at',
+  'show_email',
+].join(',');
 
 function fail(message, status = 400) {
   const error = new Error(message);
@@ -48,11 +73,13 @@ function profile(row, viewerId = '') {
     name: row.name || '',
     email: own ? row.email || '' : '',
     avatarUrl: row.avatar_url || '',
+    avatarThumb: row.avatar_thumb || '',
     accent: row.accent || 'sky',
     buddyCode: row.buddy_code || '',
     hasE2eKey: Boolean(row.public_jwk),
     createdAt: row.created_at,
     coverUrl: row.cover_url || '',
+    coverThumb: row.cover_thumb || '',
     bio: visible(row.show_bio) ? row.bio || '' : '',
     memoryVerse: visible(row.show_verse) ? row.memory_verse || '' : '',
     school: visible(row.show_school) ? row.school || '' : '',
@@ -111,7 +138,7 @@ async function filePayload(client, row) {
 async function profilesByIds(client, ids) {
   const unique = [...new Set((ids || []).filter(Boolean))];
   if (!unique.length) return new Map();
-  const { data, error } = await client.from('profiles').select('*').in('id', unique);
+  const { data, error } = await client.from('profiles').select(PROFILE_CARD_COLUMNS).in('id', unique);
   if (error) throw new Error(error.message);
   return new Map((data || []).map((row) => [row.id, row]));
 }
@@ -361,11 +388,14 @@ export async function fetchStoryById(id) {
 
 async function conversationSummaries(client, onlyId = '') {
   const me = await uidOrThrow();
-  const memberSelects = [
-    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at, pinned_at, nickname, deleted_at)',
-    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at, pinned_at, nickname)',
-    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)',
+  const memberVariants = [
+    'conversation_members(user_id, last_read_at, archived_at, pinned_at, nickname, deleted_at)',
+    'conversation_members(user_id, last_read_at, archived_at, pinned_at, nickname)',
+    'conversation_members(user_id, last_read_at)',
   ];
+  const memberSelects = memberVariants.map((members) => onlyId
+    ? `id, created_by, kind, name, photo, photo_thumb, quick_emoji, created_at, updated_at, theme, ${members}`
+    : `id, created_by, kind, name, photo:photo_card, photo_thumb, quick_emoji, created_at, updated_at, theme:theme_public, ${members}`);
   let data = [];
   let error = null;
   for (const select of memberSelects) {
@@ -415,6 +445,7 @@ async function conversationSummaries(client, onlyId = '') {
       clearedAt,
       name: row.name || '',
       photo: row.photo || '',
+      photoThumb: row.photo_thumb || '',
       quickEmoji: row.quick_emoji || DEFAULT_QUICK_EMOJI,
       createdBy: row.created_by || null,
       updatedAt: row.updated_at,
@@ -527,7 +558,7 @@ function storyValues(form) {
   };
 }
 
-async function apiMe(method, body) {
+async function apiMe(method, body, query = new URLSearchParams()) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
   if (method === 'PATCH') {
@@ -547,6 +578,14 @@ async function apiMe(method, body) {
       if (cover.length > 2_500_000) fail('That cover photo is too large.', 413);
       patch.cover_url = cover;
     }
+    if (body?.coverThumb !== undefined) {
+      const cover = String(body.coverThumb || '');
+      if (cover && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(cover) && !/^https?:\/\//i.test(cover)) {
+        fail('That cover thumbnail could not be saved.');
+      }
+      if (cover.length > 600_000) fail('That cover thumbnail is too large.', 413);
+      patch.cover_thumb = cover;
+    }
     if (body?.avatarUrl !== undefined) {
       const avatar = String(body.avatarUrl || '');
       if (avatar && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(avatar) && !/^https?:\/\//i.test(avatar)) {
@@ -554,6 +593,14 @@ async function apiMe(method, body) {
       }
       if (avatar.length > 2_500_000) fail('That profile photo is too large.', 413);
       patch.avatar_url = avatar;
+    }
+    if (body?.avatarThumb !== undefined) {
+      const avatar = String(body.avatarThumb || '');
+      if (avatar && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(avatar) && !/^https?:\/\//i.test(avatar)) {
+        fail('That profile thumbnail could not be saved.');
+      }
+      if (avatar.length > 200_000) fail('That profile thumbnail is too large.', 413);
+      patch.avatar_thumb = avatar;
     }
     if (body?.bio !== undefined) patch.bio = String(body.bio || '').trim().slice(0, 400);
     if (body?.memoryVerse !== undefined) patch.memory_verse = String(body.memoryVerse || '').trim().slice(0, 240);
@@ -577,12 +624,13 @@ async function apiMe(method, body) {
       if (body?.[key] !== undefined) patch[column] = body[key] === true || body[key] === 'true';
     }
     if (!Object.keys(patch).length) fail('Nothing to update.');
-    const { data, error } = await client.from('profiles').update(patch).eq('id', me).select('*').single();
+    const { data, error } = await client.from('profiles').update(patch).eq('id', me).select(PROFILE_CARD_COLUMNS).single();
     if (error) throw new Error(error.message);
     const authUser = await currentUser();
     return { user: { ...profile(data, me), email: authUser?.email || '' } };
   }
-  const { data, error } = await client.from('profiles').select('*').eq('id', me).maybeSingle();
+  const fullMedia = query.get('media') === 'full';
+  const { data, error } = await client.from('profiles').select(fullMedia ? '*' : PROFILE_CARD_COLUMNS).eq('id', me).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) fail('Profile not found. Sign in again.', 401);
   const authUser = await currentUser();
@@ -628,7 +676,8 @@ async function profileNoteReplies(client, ownerId, me) {
 async function apiUserProfile(id) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
-  const { data, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  const isMe = String(id) === String(me);
+  const { data, error } = await client.from('profiles').select(isMe ? '*' : PROFILE_CARD_COLUMNS).eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) fail('This study buddy was not found.', 404);
   if (data.id !== me) {
@@ -662,7 +711,7 @@ async function apiProfileNoteReaction(id, body) {
   const me = await uidOrThrow();
   const emoji = String(body?.emoji || '').trim().slice(0, 16);
   if (!emoji) fail('Choose a reaction.');
-  const { data: target, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  const { data: target, error } = await client.from('profiles').select('id,note,note_expires_at,note_privacy').eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!target) fail('This study buddy was not found.', 404);
   if (target.id !== me) {
@@ -698,7 +747,7 @@ async function apiProfileNoteReply(id, body) {
   const me = await uidOrThrow();
   const text = String(body?.body || '').trim().slice(0, 400);
   if (!text) fail('Write a reply first.');
-  const { data: target, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  const { data: target, error } = await client.from('profiles').select('id,note,note_expires_at,note_privacy').eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!target) fail('This study buddy was not found.', 404);
   if (target.id !== me) {
@@ -946,6 +995,13 @@ async function apiConversations(method, body) {
   return { conversation: conversations[0] || null };
 }
 
+async function apiConversation(id) {
+  const client = await clientOrThrow();
+  const conversations = await conversationSummaries(client, id);
+  if (!conversations[0]) fail('That conversation was not found.', 404);
+  return { conversation: conversations[0] };
+}
+
 async function apiConversationNicknames(id, body) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
@@ -998,6 +1054,14 @@ async function apiConversationUpdate(id, body) {
     }
     if (photo.length > 3_500_000) fail('That group photo is too large.', 413);
     patch.photo = photo;
+  }
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'photoThumb')) {
+    const thumb = String(body.photoThumb || '');
+    if (thumb && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(thumb) && !/^https?:\/\//i.test(thumb)) {
+      fail('That group photo thumbnail could not be saved.');
+    }
+    if (thumb.length > 600_000) fail('That group photo thumbnail is too large.', 413);
+    patch.photo_thumb = thumb;
   }
   if (Object.prototype.hasOwnProperty.call(body || {}, 'quickEmoji')) {
     const emoji = String(body.quickEmoji || '').trim().slice(0, 16);
@@ -1098,6 +1162,7 @@ async function apiConversationTheme(id, body) {
   const theme = {
     preset: String(raw.preset || 'sky').slice(0, 40),
     photo: typeof raw.photo === 'string' ? raw.photo : '',
+    photoThumb: typeof raw.photoThumb === 'string' ? raw.photoThumb : '',
     transparency: Math.min(95, Math.max(0, Number(raw.transparency) || 18)),
     size: Math.min(180, Math.max(40, Number(raw.size) || 100)),
   };
@@ -1105,6 +1170,10 @@ async function apiConversationTheme(id, body) {
     fail('That photo could not be saved.');
   }
   if (theme.photo.length > 3_500_000) fail('That photo is too large to share.', 413);
+  if (theme.photoThumb && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(theme.photoThumb) && !/^https?:\/\//i.test(theme.photoThumb)) {
+    fail('That photo thumbnail could not be saved.');
+  }
+  if (theme.photoThumb.length > 600_000) fail('That photo thumbnail is too large to share.', 413);
   const { error } = await client.from('conversations').update({ theme }).eq('id', id);
   if (error) throw new Error(error.message);
   return { theme };
@@ -1337,7 +1406,7 @@ export async function supabaseApi(path, options = {}) {
       skyprepUrl: import.meta.env.VITE_SKYPREP_URL || '',
     };
   }
-  if (pathname === '/api/me') return apiMe(method, body);
+  if (pathname === '/api/me') return apiMe(method, body, parsed.searchParams);
   if (pathname === '/api/presence' && method === 'POST') {
     const client = await clientOrThrow();
     const me = await uidOrThrow();
@@ -1388,6 +1457,8 @@ export async function supabaseApi(path, options = {}) {
   match = pathname.match(/^\/api\/stories\/([^/]+)$/);
   if (match && method === 'DELETE') return apiStories('DELETE', match[1]);
   if (pathname === '/api/conversations') return apiConversations(method, body);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)$/);
+  if (match && method === 'GET') return apiConversation(match[1]);
   if (pathname === '/api/blocks') return apiBlocks(method, '');
   match = pathname.match(/^\/api\/blocks\/([^/]+)$/);
   if (match) return apiBlocks(method, match[1]);

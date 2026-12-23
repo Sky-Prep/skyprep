@@ -4,6 +4,7 @@ import { Cloud, LoaderCircle } from 'lucide-react';
 import { api, getRefreshToken, getToken, setRefreshToken, setToken } from './api.js';
 import { Auth } from './components/Auth.jsx';
 import { ChatApp } from './components/ChatApp.jsx';
+import { preparePhotoPair } from './components/ChatBackground.jsx';
 import { applyAppTheme, readAppTheme } from './themes.js';
 
 const USER_CACHE = 'skychat.cache.user';
@@ -246,6 +247,41 @@ export function App() {
       window.location.href = target;
     }, 500);
   }, [user, token, openerOrigin]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const result = await api('/api/me?media=full');
+        const current = result.user;
+        if (!current || cancelled) return;
+        const patch = {};
+        if (String(current.avatarUrl || '').startsWith('data:image/')
+          && (!current.avatarThumb || String(current.avatarUrl).length > 120_000)) {
+          const pair = await preparePhotoPair(current.avatarUrl, {
+            max: 512, thumbMax: 96, quality: 0.8, thumbQuality: 0.7,
+          });
+          patch.avatarUrl = pair.url;
+          patch.avatarThumb = pair.thumb;
+        }
+        if (String(current.coverUrl || '').startsWith('data:image/')
+          && (!current.coverThumb || String(current.coverUrl).length > 300_000)) {
+          const pair = await preparePhotoPair(current.coverUrl, {
+            max: 1200, thumbMax: 640, quality: 0.78, thumbQuality: 0.7,
+          });
+          patch.coverUrl = pair.url;
+          patch.coverThumb = pair.thumb;
+        }
+        if (!cancelled && Object.keys(patch).length) {
+          await api('/api/me', { method: 'PATCH', body: patch });
+        }
+      } catch {
+        // Media migration is best-effort; the app still works with initials.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [token]);
 
   useEffect(() => {
     if (!token) {

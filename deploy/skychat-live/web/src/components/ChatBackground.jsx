@@ -25,7 +25,7 @@ export const BACKGROUND_PRESETS = [
   { id: 'sunset-ripple', label: 'Sunset ripple', group: 'Interactive', tone: 'dark', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 50%) var(--bg-y, 50%), rgba(251,146,60,.45), transparent 26%), radial-gradient(circle at 18% 20%, rgba(244,63,94,.32), transparent 36%), linear-gradient(160deg, #1b0a12, #2b1020 55%, #0d0409)' },
 ];
 
-const DEFAULT_BACKGROUND = { preset: 'sky', photo: '', transparency: 18, size: 100 };
+const DEFAULT_BACKGROUND = { preset: 'sky', photo: '', photoThumb: '', transparency: 18, size: 100 };
 
 function readAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -36,12 +36,10 @@ function readAsDataUrl(file) {
   });
 }
 
-export async function preparePhoto(file) {
-  const raw = await readAsDataUrl(file);
+async function resizeDataUrl(raw, max, quality) {
   const image = new Image();
   image.src = raw;
   await image.decode();
-  const max = 1600;
   const scale = Math.min(1, max / Math.max(image.width, image.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(image.width * scale));
@@ -49,13 +47,31 @@ export async function preparePhoto(file) {
   const context = canvas.getContext('2d');
   if (!context) return raw;
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.82);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+export async function preparePhotoPair(source, options = {}) {
+  const raw = typeof source === 'string' ? source : await readAsDataUrl(source);
+  const max = Number(options.max) || 1600;
+  const thumbMax = Number(options.thumbMax) || 96;
+  const quality = Number(options.quality) || 0.82;
+  const thumbQuality = Number(options.thumbQuality) || 0.7;
+  const [url, thumb] = await Promise.all([
+    resizeDataUrl(raw, max, quality),
+    resizeDataUrl(raw, thumbMax, thumbQuality),
+  ]);
+  return { url, thumb };
+}
+
+export async function preparePhoto(file) {
+  return (await preparePhotoPair(file, { max: 1600 })).url;
 }
 
 export function ChatBackground({ conversation, value, onSave, onClose }) {
   const initial = value || DEFAULT_BACKGROUND;
   const [preset, setPreset] = useState(initial.preset || 'sky');
   const [photo, setPhoto] = useState(initial.photo || '');
+  const [photoThumb, setPhotoThumb] = useState(initial.photoThumb || '');
   const [transparency, setTransparency] = useState(initial.transparency ?? 18);
   const [size, setSize] = useState(initial.size ?? 100);
   const [busy, setBusy] = useState(false);
@@ -72,7 +88,9 @@ export function ChatBackground({ conversation, value, onSave, onClose }) {
     setBusy(true);
     setError('');
     try {
-      setPhoto(await preparePhoto(file));
+      const pair = await preparePhotoPair(file, { max: 1400, thumbMax: 800, quality: 0.78, thumbQuality: 0.7 });
+      setPhoto(pair.url);
+      setPhotoThumb(pair.thumb);
     } catch (err) {
       setError(err.message || 'The photo could not be prepared.');
     } finally {
@@ -84,7 +102,7 @@ export function ChatBackground({ conversation, value, onSave, onClose }) {
     if (saving) return;
     setSaving(true);
     try {
-      const saved = await onSave({ preset, photo, transparency, size });
+      const saved = await onSave({ preset, photo, photoThumb, transparency, size });
       if (saved !== false) onClose();
     } finally {
       setSaving(false);
@@ -129,7 +147,7 @@ export function ChatBackground({ conversation, value, onSave, onClose }) {
                     data-tone={item.tone}
                     style={{ background: item.css }}
                     title={item.label}
-                    onClick={() => { setPhoto(''); setPreset(item.id); }}
+                    onClick={() => { setPhoto(''); setPhotoThumb(''); setPreset(item.id); }}
                   >
                     <span>{item.label}</span>
                   </button>
@@ -146,7 +164,7 @@ export function ChatBackground({ conversation, value, onSave, onClose }) {
               {busy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />} Upload photo
             </button>
             {photo && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPhoto('')}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setPhoto(''); setPhotoThumb(''); }}>
                 <RotateCcw size={14} /> Remove photo
               </button>
             )}
@@ -175,7 +193,7 @@ export function ChatBackground({ conversation, value, onSave, onClose }) {
         )}
 
         <div className="chat-bg-foot">
-          <button type="button" className="btn btn-ghost" onClick={() => { setPreset('sky'); setPhoto(''); setTransparency(18); setSize(100); }}>
+          <button type="button" className="btn btn-ghost" onClick={() => { setPreset('sky'); setPhoto(''); setPhotoThumb(''); setTransparency(18); setSize(100); }}>
             <Palette size={15} /> Reset
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || busy}>

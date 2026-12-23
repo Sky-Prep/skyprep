@@ -82,7 +82,7 @@ import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { filesFromClipboard } from '../clipboardFiles.js';
 import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice, isTrustedDevice } from '../chatPin.js';
-import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
+import { ChatBackground, BACKGROUND_PRESETS, preparePhotoPair } from './ChatBackground.jsx';
 import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
 import { NoteSheet } from './NoteSheet.jsx';
 import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
@@ -391,6 +391,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [groupInfoName, setGroupInfoName] = useState('');
   const [groupInfoPhoto, setGroupInfoPhoto] = useState('');
+  const [groupInfoPhotoThumb, setGroupInfoPhotoThumb] = useState('');
   const [groupInfoBusy, setGroupInfoBusy] = useState(false);
   const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
   const [quickEmojiDraft, setQuickEmojiDraft] = useState('');
@@ -1212,6 +1213,34 @@ export function ChatApp({ token, user, onUserChange }) {
       cancelled = true;
     };
   }, [activeId, embedded, conversations]);
+
+  useEffect(() => {
+    if (!activeId) return undefined;
+    let cancelled = false;
+    api(`/api/conversations/${activeId}`)
+      .then(async (result) => {
+        const conversation = result.conversation;
+        if (!conversation || cancelled) return;
+        const theme = conversation.theme;
+        if (theme?.photo?.startsWith('data:image/') && theme.photo.length > 500_000) {
+          try {
+            const pair = await preparePhotoPair(theme.photo, {
+              max: 1400, thumbMax: 800, quality: 0.78, thumbQuality: 0.7,
+            });
+            const nextTheme = { ...theme, photo: pair.url, photoThumb: pair.thumb };
+            await api(`/api/conversations/${activeId}/theme`, { method: 'PUT', body: nextTheme });
+            conversation.theme = nextTheme;
+          } catch {
+            // Keep the original theme if the one-time resize fails.
+          }
+        }
+        if (cancelled) return;
+        setConversations((current) => current.map((item) => item.id === activeId ? { ...item, ...conversation } : item));
+        if (conversation.theme) setChatBg(conversation.theme);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeId]);
 
   useEffect(() => {
     setSearchOpen(false);
@@ -2467,8 +2496,17 @@ export function ChatApp({ token, user, onUserChange }) {
     if (!active) return;
     setGroupInfoName(active.name || 'Study group');
     setGroupInfoPhoto(active.photo || '');
+    setGroupInfoPhotoThumb(active.photoThumb || '');
     setThreadMenuOpen(false);
     setGroupInfoOpen(true);
+    api(`/api/conversations/${active.id}`)
+      .then((result) => {
+        const conversation = result.conversation;
+        if (!conversation) return;
+        setGroupInfoPhoto(conversation.photo || '');
+        setGroupInfoPhotoThumb(conversation.photoThumb || '');
+      })
+      .catch(() => {});
   };
 
   const saveGroupInfo = async () => {
@@ -2477,7 +2515,7 @@ export function ChatApp({ token, user, onUserChange }) {
     try {
       const result = await api(`/api/conversations/${active.id}`, {
         method: 'PATCH',
-        body: { name: groupInfoName.trim() || 'Study group', photo: groupInfoPhoto },
+        body: { name: groupInfoName.trim() || 'Study group', photo: groupInfoPhoto, photoThumb: groupInfoPhotoThumb },
       });
       setConversations((current) => current.map((item) => item.id === active.id ? { ...item, ...result.conversation } : item));
       setGroupInfoOpen(false);
@@ -2496,7 +2534,9 @@ export function ChatApp({ token, user, onUserChange }) {
       return;
     }
     try {
-      setGroupInfoPhoto(await preparePhoto(file));
+      const pair = await preparePhotoPair(file, { max: 512, thumbMax: 96, quality: 0.8, thumbQuality: 0.7 });
+      setGroupInfoPhoto(pair.url);
+      setGroupInfoPhotoThumb(pair.thumb);
     } catch (err) {
       showToast(err.message || 'The group photo could not be prepared.');
     }
@@ -5094,7 +5134,7 @@ export function ChatApp({ token, user, onUserChange }) {
                 <button type="button" className="btn btn-soft btn-sm" onClick={() => groupPhotoRef.current?.click()}>
                   <ImagePlus size={14} /> Change picture
                 </button>
-                {groupInfoPhoto && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGroupInfoPhoto('')}>Remove</button>}
+                {groupInfoPhoto && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setGroupInfoPhoto(''); setGroupInfoPhotoThumb(''); }}>Remove</button>}
                 <input
                   ref={groupPhotoRef}
                   type="file"

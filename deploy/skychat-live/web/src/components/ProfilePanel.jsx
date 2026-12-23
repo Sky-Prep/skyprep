@@ -16,7 +16,7 @@ import {
 import { api } from '../api.js';
 import { Avatar } from './Avatar.jsx';
 import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
-import { preparePhoto } from './ChatBackground.jsx';
+import { preparePhotoPair } from './ChatBackground.jsx';
 
 export function NoteCloud({ note, onClick, label = 'Profile note', className = 'profile-note-cloud' }) {
   if (!note) return null;
@@ -73,7 +73,9 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
         if (next) {
           setForm({
             avatarUrl: next.avatarUrl || '',
+            avatarThumb: next.avatarThumb || '',
             coverUrl: next.coverUrl || '',
+            coverThumb: next.coverThumb || '',
             bio: next.bio || '',
             memoryVerse: next.memoryVerse || '',
             school: next.school || '',
@@ -126,8 +128,8 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
     setCoverBusy(true);
     setError('');
     try {
-      const coverUrl = await preparePhoto(file);
-      setForm((current) => ({ ...current, coverUrl }));
+      const pair = await preparePhotoPair(file, { max: 1200, thumbMax: 640, quality: 0.78, thumbQuality: 0.7 });
+      setForm((current) => ({ ...current, coverUrl: pair.url, coverThumb: pair.thumb }));
     } catch (err) {
       setError(err.message || 'That cover photo could not be prepared.');
     } finally {
@@ -144,8 +146,8 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
     setAvatarBusy(true);
     setError('');
     try {
-      const avatarUrl = await preparePhoto(file);
-      setForm((current) => ({ ...current, avatarUrl }));
+      const pair = await preparePhotoPair(file, { max: 512, thumbMax: 96, quality: 0.8, thumbQuality: 0.7 });
+      setForm((current) => ({ ...current, avatarUrl: pair.url, avatarThumb: pair.thumb }));
     } catch (err) {
       setError(err.message || 'That profile photo could not be prepared.');
     } finally {
@@ -163,7 +165,9 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
         method: 'PATCH',
         body: {
           avatarUrl: form.avatarUrl,
+          avatarThumb: form.avatarThumb,
           coverUrl: form.coverUrl,
+          coverThumb: form.coverThumb,
           bio: form.bio,
           memoryVerse: form.memoryVerse,
           school: form.school,
@@ -225,7 +229,7 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
                   <button
                     type="button"
                     className="profile-cover-remove"
-                    onClick={() => setForm((current) => ({ ...current, coverUrl: '' }))}
+                    onClick={() => setForm((current) => ({ ...current, coverUrl: '', coverThumb: '' }))}
                     aria-label="Remove cover photo"
                   >
                     <X size={14} />
