@@ -12,7 +12,7 @@ import { QuickGuide } from './components/QuickGuide';
 import { DriveOnboarding } from './components/DriveOnboarding';
 import { VoiceWarmup } from './components/VoiceWarmup';
 import { AuthScreen } from './pages/Auth';
-import { clearSession, consumeAuthReturn, fetchAccount, loadSession, restoreSupabaseSession, saveSession, type SkyAccount, type SkySession } from './lib/skychat';
+import { clearSession, consumeAuthReturn, fetchSession, loadSession, restoreSupabaseSession, saveSession, type SkyAccount, type SkySession } from './lib/skychat';
 import { Onboarding } from './pages/Onboarding';
 import { Dashboard } from './pages/Dashboard';
 import { StudyHub } from './pages/StudyHub';
@@ -170,9 +170,11 @@ export default function App() {
     }
     let live = true;
     setChecking(true);
-    fetchAccount(session.token)
-      .then((user) => {
-        if (live) setSession({ token: session.token, refreshToken: session.refreshToken, user });
+    fetchSession(session)
+      .then((next) => {
+        if (!live) return;
+        saveSession(next);
+        setSession(next);
       })
       .catch((error: Error & { status?: number }) => {
         if (!live) return;

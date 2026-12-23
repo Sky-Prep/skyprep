@@ -56,9 +56,23 @@ export async function getSession() {
   return data.session;
 }
 
+export async function refreshSessionTokens(refreshToken?: string) {
+  const supabase = getSupabase();
+  if (!supabase || !refreshToken) return null;
+  const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
+  if (error) return null;
+  return data.session;
+}
+
 export async function setSessionTokens(accessToken: string, refreshToken?: string) {
   const supabase = getSupabase();
   if (!supabase || !accessToken || !refreshToken) return null;
+  const claims = decodeJwt(accessToken);
+  const expiring = !claims?.exp || Number(claims.exp) * 1000 <= Date.now() + 60_000;
+  if (expiring) {
+    const refreshed = await refreshSessionTokens(refreshToken);
+    if (refreshed) return refreshed;
+  }
   const { data, error } = await supabase.auth.setSession({
     access_token: accessToken,
     refresh_token: refreshToken,

@@ -1,4 +1,4 @@
-import { decodeJwt, getSupabase, tokenClient, tokenUserId, signOutSupabase, setSessionTokens } from './supabase';
+import { decodeJwt, getSupabase, tokenClient, tokenUserId, signOutSupabase, refreshSessionTokens } from './supabase';
 import { purgeDisposableStorage } from './storageCleanup';
 
 const configured = import.meta.env.VITE_SKYCHAT_URL || '';
@@ -180,7 +180,18 @@ export function currentAccountId(): string {
 export async function hydrateSavedSession(): Promise<SkySession | null> {
   const saved = loadSession();
   if (!saved) return null;
-  if (saved.refreshToken) await setSessionTokens(saved.token, saved.refreshToken);
+  if (saved.refreshToken) {
+    const refreshed = await refreshSessionTokens(saved.refreshToken);
+    if (refreshed?.access_token) {
+      const next = {
+        ...saved,
+        token: refreshed.access_token,
+        refreshToken: refreshed.refresh_token || saved.refreshToken,
+      };
+      saveSession(next);
+      return next;
+    }
+  }
   return saved;
 }
 
@@ -288,21 +299,53 @@ export async function restoreSupabaseSession(): Promise<SkySession | null> {
   if (!supabase) return null;
   const { data } = await supabase.auth.getSession();
   if (!data.session) return null;
-  const account = await fetchAccount(data.session.access_token);
-  return {
+  return fetchSession({
     token: data.session.access_token,
     refreshToken: data.session.refresh_token,
-    user: account,
-  };
+    user: {
+      id: data.session.user.id,
+      name: '',
+      email: data.session.user.email || '',
+    },
+  });
+}
+
+export async function fetchSession(session: SkySession): Promise<SkySession> {
+  let token = session.token;
+  let refreshToken = session.refreshToken;
+  const supabase = getSupabase();
+  if (supabase) {
+    const { data } = await supabase.auth.getSession();
+    const current = data.session;
+    if (current?.access_token && (!current.user?.id || current.user.id === session.user.id)) {
+      token = current.access_token;
+      refreshToken = current.refresh_token || refreshToken;
+    }
+  }
+  let user: SkyAccount;
+  try {
+    user = await profileForToken(token);
+  } catch (error) {
+    if (!refreshToken) throw error;
+    const refreshed = await refreshSessionTokens(refreshToken);
+    if (!refreshed?.access_token) throw error;
+    token = refreshed.access_token;
+    refreshToken = refreshed.refresh_token || refreshToken;
+    user = await profileForToken(token);
+  }
+  const next = { token, refreshToken, user };
+  saveSession(next);
+  return next;
 }
 
 export async function fetchAccount(token: string): Promise<SkyAccount> {
+  const saved = loadSession();
+  if (saved?.token === token) return (await fetchSession(saved)).user;
   try {
     return await profileForToken(token);
   } catch (error) {
-    const saved = loadSession();
     if (saved?.refreshToken) {
-      const refreshed = await setSessionTokens(saved.token, saved.refreshToken);
+      const refreshed = await refreshSessionTokens(saved.refreshToken);
       if (refreshed?.access_token) return profileForToken(refreshed.access_token);
     }
     throw error;
