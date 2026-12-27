@@ -2740,21 +2740,8 @@ export function ChatApp({ token, user, onUserChange }) {
   const logCall = async (current, status, duration) => {
     if (!current?.conversationId || callLogDoneRef.current) return;
     callLogDoneRef.current = true;
-    if (current.callerId === user.id) {
-      try {
-        await insertCallLog(current, status, duration);
-      } catch {
-        // A call log is useful but must never block hanging up.
-      }
-      return;
-    }
-    // The caller normally writes the shared call log. If their app is older or
-    // the write failed, the callee adds one after giving the caller time to finish.
-    await new Promise((resolve) => { window.setTimeout(resolve, 2500); });
     try {
-      const result = await api(`/api/conversations/${current.conversationId}/messages`);
-      const alreadyLogged = (result?.messages || []).some((message) => callLogMatches(message, current));
-      if (!alreadyLogged) await insertCallLog(current, status, duration);
+      await insertCallLog(current, status, duration);
     } catch {
       // A call log is useful but must never block hanging up.
     }
@@ -2777,6 +2764,9 @@ export function ChatApp({ token, user, onUserChange }) {
       ? 'declined'
       : reason === 'failed' ? 'failed'
         : duration > 0 ? 'completed' : 'missed';
+    // The side that ends the call writes the log; the side receiving call:end
+    // must not write a second copy.
+    if (remote) callLogDoneRef.current = true;
     if (current?.conversationId) void logCall(current, status, duration);
     if (notify && current && socketRef.current) {
       const socket = socketRef.current;
@@ -2789,7 +2779,7 @@ export function ChatApp({ token, user, onUserChange }) {
         video: Boolean(current.video),
         duration,
       };
-      for (const delay of [0, 600, 1500]) {
+      for (const delay of [0, 600, 1500, 3000, 6000]) {
         if (!delay) socket.emit('call:end', payload);
         else window.setTimeout(() => socket.emit('call:end', payload), delay);
       }
@@ -2923,12 +2913,28 @@ export function ChatApp({ token, user, onUserChange }) {
       } else if (pc.connectionState === 'disconnected') {
         const current = callRef.current;
         if (!current?.connectedAt) return;
-        setCall((value) => (value ? { ...value, status: 'reconnecting' } : value));
-        callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
+        const sameCall = () => {
+          const active = callRef.current;
+          return Boolean(active)
+            && active.conversationId === current.conversationId
+            && (current.callId ? active.callId === current.callId : active.startedAt === current.startedAt);
+        };
         if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+        // A remote hang-up closes the peer connection before call:end can
+        // arrive. Check the call log first so an intentional end does not
+        // flash "Reconnecting…".
+        const earlyCheck = window.setTimeout(async () => {
+          if (pc.connectionState === 'connected' || !sameCall()) return;
+          if (await checkRemoteCallEnded(current)) return;
+          if (!sameCall()) return;
+          setCall((value) => (value ? { ...value, status: 'reconnecting' } : value));
+          callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
+        }, 900);
         callTimeoutRef.current = window.setTimeout(async () => {
+          window.clearTimeout(earlyCheck);
           if (pc.connectionState === 'connected') return;
           if (await checkRemoteCallEnded(current)) return;
+          if (!sameCall()) return;
           if (pc.connectionState !== 'connected') {
             showToast('The call was lost. Try calling again.', 7000);
             cleanupCall(false, 'failed');
